@@ -1,0 +1,33 @@
+/* iPad viewer only (loaded after app.css on the site; the Mac app never loads it). */
+/* Safari before 18 needs the -webkit- name for the see-through panels. */
+header { -webkit-backdrop-filter: blur(18px) saturate(1.4); padding-left: 18px; padding-top: env(safe-area-inset-top); height: calc(62px + env(safe-area-inset-top)); }
+.tile, table { -webkit-backdrop-filter: blur(8px); }
+body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+
+/* Nothing to add, search or price here. */
+header .search, header .seg, .tabs button.new { display: none; }
+
+/* A smaller screen: slimmer side tabs and arrows, so the cards stay as big as they can. */
+main { padding: 10px 12px 12px; }
+.tabs { width: 124px; padding-top: 52px; max-height: calc(100vh - 140px); -webkit-overflow-scrolling: touch; }
+.tabs button { margin-left: 10px; font-size: 12px; }
+.types { margin: 0 4px 8px 10px; }
+.snav { padding: 0 6px; }
+.snav button { width: 48px; height: 48px; font-size: 26px; }
+.binder { padding: 10px; grid-template-columns: auto 26px auto; }
+.rings i { width: 22px; height: 10px; }
+.wrap { --chrome: 250px; --aside: calc(360px + var(--cols) * 24px); }
+.cd:hover .pic { transform: none; }
+/* The title bar: an album's show + sort buttons must fit beside its name on a 1024-wide screen. */
+.wrap .top { gap: 10px; }
+.top h1 { font-size: 20px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.top .cnt { font-size: 15px; }
+.top img.logo { height: 28px; max-width: 90px; }
+.top .pages { font-size: 13px; }
+.chips { gap: 3px; }
+.chips .chip { padding: 5px 8px; font-size: 12px; }
+.chips .sep { margin: 0 3px; }
+
+/* The card window: only the big picture. */
+.win.only { width: auto; padding: 16px; }
+.win.only .big { width: min(420px, 60vh); }
