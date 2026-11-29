@@ -29,7 +29,7 @@ const mineCount = () => new Set(col.copies.map(c => `${c.db}:${c.id}`)).size;
 let lastAlbums = view;
 function go(v) {
   if (['albums', 'shelf'].includes(v.name)) v = lastAlbums;
-  if (['mine', 'album'].includes(v.name)) lastAlbums = v;
+  if (['mine', 'album', 'dex'].includes(v.name)) lastAlbums = v;
   view = v; if (v.name !== 'search') $('#q').value = ''; window.scrollTo(0, 0); render(); }
 
 // ---------- pictures ----------
@@ -73,7 +73,7 @@ function colsNow() {
   return ch(4) >= ch(3) * 0.9 ? 4 : 3;
 }
 let resizeTimer;
-addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => ['album', 'mine'].includes(view.name) && render(), 150); });
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => ['album', 'mine', 'dex'].includes(view.name) && render(), 150); });
 function binderHtml({ title, slots, tabKey, count, ctrl = '', logo }) {
   const cols = colsNow(), per = cols * 3, spreads = Math.max(1, Math.ceil(slots.length / (2 * per)));
   view.page = Math.max(0, Math.min(spreads - 1, view.page || 0));
@@ -83,6 +83,7 @@ function binderHtml({ title, slots, tabKey, count, ctrl = '', logo }) {
   const pages = `Pages ${view.page * 2 + 1}–${view.page * 2 + 2} of ${spreads * 2}`;
   return `<div class="wrap" style="--cols:${cols}">
     <div class="tabs">${typeGrid()}${tab('mine', 'data-go="mine"', '#e58a1f', 'My cards', `${mineCount()} cards`)}
+      ${DEX.length ? tab('dex', 'data-go="dex"', '#d8352a', 'Pokédex', `${Object.keys(dexCards()).length} of ${DEX.length}`) : ''}
       ${shelfAlbums().map(a => tab(`${a.db}:${a.id}`, `data-album="${esc(a.db)}:${esc(a.id)}"`, colorOf(a), a.name, `${albumHave(a)} of ${a.official}`)).join('')}
       <button class="new" data-new="1">＋ New album</button></div>
     <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<h1>${esc(title)}</h1>
@@ -100,7 +101,7 @@ async function renderAlbum() {
   const { list, busy } = arrange(all, albumSort, t);
   const slots = list.map(({ c, i, mine }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}` }));
   app.innerHTML = binderHtml({ title: set.name, count: `${a ? albumHave(a) : 0} of ${set.official}`, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
-    ctrl: controls(SORT_NAMES, albumSort, true, busy) });
+    ctrl: controls(SORT_NAMES, albumSort, true, busy) + (window.VIEWER ? '' : `<div class="chips"><button class="chip" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Every card of this set with its price, dearest first">€ Card list</button></div>`) });
 }
 
 // ---------- show / sort inside an album ----------
@@ -160,7 +161,7 @@ const SHOW_NAMES = { all: 'All', mine: '⭐ Mine', missing: '👻 Missing' };
 // The buttons in the title bar: show (albums only) and sort.
 function controls(sorts, cur, withShow, busy) {
   const chips = (attr, names, on) => Object.entries(names).map(([k, l]) => `<button class="chip ${k === on ? 'on' : ''}" data-${attr}="${k}">${l}</button>`).join('');
-  return `${busy ? '<span class="busy">Looking up cards…</span>' : ''}<div class="chips">${withShow ? chips('show', SHOW_NAMES, show) + '<span class="sep"></span>' : ''}${chips('sort', sorts, cur)}</div>`;
+  return `${busy ? '<span class="busy">Looking up cards…</span>' : ''}<div class="chips">${withShow ? chips('show', SHOW_NAMES, show) + (Object.keys(sorts).length ? '<span class="sep"></span>' : '') : ''}${chips('sort', sorts, cur)}</div>`;
 }
 
 // All his cards from every set (newest first, or sorted): one pocket per different card, with flags and ×2 for doubles.
@@ -176,13 +177,63 @@ function renderMine() {
   app.innerHTML = binderHtml({ title: 'My cards', slots, tabKey: 'mine', count: typeSel.size ? `${list.length} of ${keys.size} cards` : `${keys.size} cards`, ctrl: controls(MINE_SORTS, mineSort, false, busy) });
 }
 
+// ---------- Pokédex: every Pokémon (window.DEX, from scripts/build-pokedex.mjs), in Pokédex order ----------
+// A Pokémon he has a card of shows his rarest card of it (×N for all his cards of it); a missing one its faded artwork.
+const DEX = window.DEX || [];
+const DEX_ART = n => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${n}.png`;
+const dexOf = c => c.dex || (info[`${c.db}:${c.id}`] || {}).dex || [];
+// His different cards of each Pokémon (by number), rarest first, then newest. A card with two Pokémon is under both.
+function dexCards() {
+  const by = {}, keys = new Set();
+  for (const c of [...col.copies].reverse()) {
+    const k = `${c.db}:${c.id}`; if (keys.has(k)) continue; keys.add(k);
+    const x = { c, mine: copiesOf(c.db, c.id) };
+    dexOf(c).forEach(n => { if (n >= 1 && n <= DEX.length) (by[n] = by[n] || []).push(x); });
+  }
+  const rank = x => rarityRank(x.c.rarity || inf(x)?.rarity);
+  Object.values(by).forEach(l => l.sort((x, y) => rank(y) - rank(x) || lastAdded(y) - lastAdded(x)));
+  return by;
+}
+const dexMiss = (n, name) => `<button class="cd miss dex" data-dex="${n}"><div class="pic"><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"><span class="num">#${n}</span></div><div class="cap">#${n} ${esc(name)}</div></button>`;
+function renderDex() {
+  const t = ++tick, by = dexCards();
+  // Older cards saved without their Pokédex number, and every card when types are picked: details looked up once.
+  const waiting = [...new Set(col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex || typeSel.size)).map(c => `${c.db}:${c.id}`))];
+  if (waiting.length) {
+    const dbs = [...new Set(waiting.map(k => k.slice(0, 2)))];
+    Promise.all(dbs.map(db => loadInfo(db, waiting.filter(k => k.startsWith(db + ':')).map(k => k.slice(3))))).then(() => { if (t === tick) render(); });
+  }
+  const slots = [];
+  DEX.forEach((name, i) => {
+    const n = i + 1, l = (by[n] || []).filter(x => typeOk(inf(x)));
+    if (typeSel.size && !l.length) return;          // a missing Pokémon has no card yet, so no card type: picked types show only his
+    if ((show === 'mine' && !l.length) || (show === 'missing' && l.length)) return;
+    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs: `data-dex="${n}"`, cap: `#${n} ${name}` }) : dexMiss(n, name));
+  });
+  app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${Object.keys(by).length} of ${DEX.length}`, ctrl: controls({}, null, true, waiting.length > 0) });
+}
+// A Pokédex pocket clicked: one card opens the card window, several are listed first; a missing one searches
+// for that Pokémon so a card can be added (the iPad, without search, shows its big artwork).
+function openDex(n) {
+  const l = dexCards()[n] || [], name = DEX[n - 1];
+  if (l.length === 1) return openCard(l[0].c.db, l[0].c.id);
+  if (!l.length && !window.VIEWER) return runSearch(name);
+  const setOf = c => (col.albums.find(a => a.db === c.db && a.id === c.set) || {}).name || (info[`${c.db}:${c.id}`] || {}).setName || '';
+  modal.innerHTML = !l.length
+    ? `<div class="win only"><button class="close" data-close="1">✕</button><div class="big"><img class="art" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"></div></div>`
+    : `<div class="win list"><button class="close" data-close="1">✕</button><div><h3>#${n} ${esc(name)}</h3><div class="meta">${l.length} different cards</div>
+      <div class="grid">${l.map(x => pocket(x.c, x.mine, x.c.n, { cap: `${x.c.n} · ${setOf(x.c)}` })).join('')}</div></div></div>`;
+  modal.classList.add('on');
+}
+
 const fail = () => { app.innerHTML = `<p class="hint">Couldn't reach the card database. Check the internet connection and try again.</p>`; };
 
 // ---------- search ----------
 let searchTimer;
 $('#q').addEventListener('input', ev => {
   clearTimeout(searchTimer); const q = ev.target.value.trim();
-  if (q.length < 2) { if (view.name === 'search') go({ name: 'shelf' }); return; }
+  // Too short to search: back to the binder, but keep what is typed (go() empties the box), so typing over a selection works.
+  if (q.length < 2) { if (view.name === 'search') { const typed = ev.target.value; go({ name: 'shelf' }); ev.target.value = typed; } return; }
   searchTimer = setTimeout(() => runSearch(q), 350);
 });
 // Sets whose name or code matches, international first; "mcdonalds" finds "McDonald's".
@@ -193,7 +244,8 @@ async function findSets(q) {
 }
 async function runSearch(q) {
   searchShow = 'all';
-  view = { name: 'search', q, results: null, sets: [] }; $('#q').value = q; window.scrollTo(0, 0); render();
+  view = { name: 'search', q, results: null, sets: [] }; window.scrollTo(0, 0); render();
+  if ($('#q').value.trim() !== q) $('#q').value = q;   // only when it came from a button: rewriting it while typing ate a typed space
   const [r, sets] = await Promise.all([api.search(q).catch(() => []), findSets(q)]);
   if (view.name === 'search' && view.q === q && !view.set) { view.results = r.map((c, i) => ({ ...c, db: 'en', i })); view.sets = sets; render(); loadResultPrices(); }
 }
@@ -521,12 +573,18 @@ function setPriceSort(k) {
 // A table row that opens the card window, like a search result.
 const cardRow = c => { seen[`${c.db}:${c.id}`] = { db: c.db, id: c.id, n: c.n, name: c.name, img: c.img }; return `data-card="${esc(c.db)}:${esc(c.id)}"`; };
 
+// The name filter above the Prices tables (both tabs); kept while the app runs, the box shows it.
+let pfind = '';
+const pmatch = name => !pfind.trim() || plain(name || '').includes(plain(pfind.trim()));
+const noMatch = () => `<div class="empty">No card called “${esc(pfind.trim())}” here.</div>`;
 function drawParent(loading) {
   const rows = collectionRows(), total = rows.reduce((s, r) => s + r.tot, 0), top = rows[0];
+  const typing = document.activeElement?.id === 'pfind', at = typing && document.activeElement.selectionStart;   // keep typing in the box across redraws
   let body;
   if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
+  else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') body = `<table>${priceHead('coll')}
-    ${sortPriceRows('coll', rows).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td>${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${esc(r.c.rarity || '')}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${verName(r.c.ver)}</td>
+    ${sortPriceRows('coll', rows.filter(r => pmatch(r.c.name))).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td>${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${esc(r.c.rarity || '')}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${verName(r.c.ver)}</td>
       <td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
   else {
     const s = view.shop;
@@ -538,15 +596,17 @@ function drawParent(loading) {
       body = `<div class="callout"><b>${s.rows.length} of ${s.official} still missing</b> · ${eur(sum(s.rows))} for all of them.<br>
         ${cheap.length} cards under €0.50 each: <b>${eur(sum(cheap))}</b> · ${mid.length} cards from €0.50 to €3: <b>${eur(sum(mid))}</b> · ${dear.length} cards over €3: <b>${eur(sum(dear))}</b><br>
         <span class="muted">Cardmarket trend prices, without postage; totals and order use the normal version. Sorted by price (cheapest first), the running total shows how far a budget goes.</span></div>
-        <table>${priceHead('shop', '<th class="r">Running total</th>')}
-        ${sortPriceRows('shop', s.rows).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.n)}</td><td>${esc(c.rarity || '')}</td><td class="r">${eur(c.p)}</td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
+        ${s.rows.some(c => pmatch(c.name)) ? '' : noMatch()}<table>${priceHead('shop', '<th class="r">Running total</th>')}
+        ${sortPriceRows('shop', s.rows.filter(c => pmatch(c.name))).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.n)}</td><td>${esc(c.rarity || '')}</td><td class="r">${eur(c.p)}</td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
     }
   }
   app.innerHTML = `<div class="parentv"><h2>Collection overview <span>${loading ? 'Updating prices…' : 'Cardmarket trend prices, refreshed daily'}</span><button data-export="1">Export to spreadsheet</button></h2>
     <div class="tiles"><div class="tile"><b>${col.copies.length}</b><span>cards in total</span></div><div class="tile"><b>${new Set(col.copies.map(c => c.db + c.id)).size}</b><span>different cards</span></div>
       <div class="tile"><b>${loading ? '…' : eur(total)}</b><span>estimated value</span></div><div class="tile"><b>${loading || !top ? '…' : eur(top.each)}</b><span>most valuable${top && !loading ? ': ' + esc(top.c.name) + ' ' + (FLAG[top.c.lang] || '') : ''}</span></div></div>
     <div class="ptabs"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button>
-      ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum">${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : ''}</div>${body}</div>`;
+      ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum">${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : ''}
+      <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
+  if (typing) { const f = $('#pfind'); f.focus(); f.setSelectionRange(at, at); }
 }
 
 async function exportCsv() {
@@ -561,16 +621,17 @@ function render() {
   const n = view.name;
   $('#bKid').classList.toggle('on', n !== 'parent'); $('#bPar').classList.toggle('on', n === 'parent');
   document.body.className = n === 'parent' ? 'parent' : 'kid';
-  return n === 'album' ? renderAlbum() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent() : renderMine();
+  return n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent() : renderMine();
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex]');
   if (!t) { if (ev.target === modal) modal.classList.remove('on'); return; }
   const d = t.dataset;
   if (d.go) go({ name: d.go });
   else if (d.album) go({ name: 'album', db: d.album.slice(0, 2), id: d.album.slice(3), page: 0 });
   else if (d.new) openPicker();
   else if (d.card) openCard(d.card.slice(0, 2), d.card.slice(3));
+  else if (d.dex) openDex(+d.dex);
   else if (d.find) runSearch(d.find);
   else if (d.pg) { view.page += +d.pg; render(); }
   else if (d.close) modal.classList.remove('on');
@@ -583,6 +644,7 @@ document.addEventListener('click', ev => {
   else if (d.ptab) { view.tab = d.ptab; render(); }
   else if (d.export) exportCsv();
   else if (d.sset) openSetResults(d.sset.slice(0, 2), d.sset.slice(3));
+  else if (d.setlist) { searchSort = 'dear'; openSetResults(d.setlist.slice(0, 2), d.setlist.slice(3)); }   // album's "€ Card list": dearest first
   else if (d.show) setShow(d.show);
   else if (d.sshow) { searchShow = d.sshow; render(); }
   else if (d.psort) setPriceSort(d.psort);
@@ -600,9 +662,10 @@ document.addEventListener('click', ev => {
 document.addEventListener('change', ev => {
   if (ev.target.id === 'shopAlbum') { view.album = ev.target.value; render(); }
   if (ev.target.id === 'sortBy') { searchSort = ev.target.value; render(); }});
+document.addEventListener('input', ev => { if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); } });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') modal.classList.remove('on');
-  if (modal.classList.contains('on') || ev.target.tagName === 'INPUT' || !['album', 'mine'].includes(view.name)) return;
+  if (modal.classList.contains('on') || ev.target.tagName === 'INPUT' || !['album', 'mine', 'dex'].includes(view.name)) return;
   if (ev.key === 'ArrowRight') { view.page++; render(); } else if (ev.key === 'ArrowLeft') { view.page--; render(); }
 });
 

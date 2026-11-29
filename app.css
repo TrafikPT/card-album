@@ -100,6 +100,10 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .cd img, .cd .noimg { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 6px; }
 .cd .pic::after { content: ""; position: absolute; inset: 0; border-radius: 6px; background: linear-gradient(125deg, #ffffff30 0%, #fff0 26%, #fff0 72%, #ffffff18 100%); pointer-events: none; }
 .cd.miss img, .cd.miss .noimg { filter: grayscale(1); opacity: .15; }
+/* Pokédex: a missing Pokémon's official artwork (square), fitted in the pocket, its number below it. */
+.cd img.art { object-fit: contain; padding: 10%; box-sizing: border-box; }
+.cd.miss img.art { opacity: .28; }
+.cd.dex .num { align-items: flex-end; padding-bottom: 8%; font-size: 20px; }
 .cd .num { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #ffffff55; font-size: 24px; }
 .cd .bd { position: absolute; left: -4px; right: -4px; bottom: -7px; display: flex; justify-content: center; gap: 3px; z-index: 2; }
 .cd .bd span { background: #fff; border-radius: 99px; padding: 1px 5px; font-size: 12px; font-weight: 800; box-shadow: 0 1px 3px #0005; line-height: 1.35; color: #222; }
@@ -126,12 +130,18 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 /* ---------- windows on top ---------- */
 #modal { position: fixed; inset: 0; background: #000b; display: none; align-items: center; justify-content: center; z-index: 10; }
 #modal.on { display: flex; }
-.win { position: relative; background: #1f2127; border-radius: 20px; padding: 22px; display: flex; gap: 22px; width: min(760px, 92vw); box-shadow: 0 20px 50px #000c, inset 0 0 0 2px #ffffff14; }
-.win .big { width: 290px; flex: none; }
+.win { position: relative; background: #1f2127; border-radius: 20px; padding: 22px; display: flex; gap: 26px; width: min(1100px, 94vw); box-shadow: 0 20px 50px #000c, inset 0 0 0 2px #ffffff14; }
+/* The card as big as the screen's height allows (max 640px wide), so its text can be read. */
+.win .big { width: min(640px, calc((90vh - 44px) * 245 / 337), 60vw); flex: none; }
 .win .big img, .win .big .noimg { width: 100%; aspect-ratio: 245/337; border-radius: 12px; box-shadow: 0 4px 14px #0008; display: block; }
-.win h3 { margin: 0 0 2px; font-size: 24px; }
-.win .meta { color: #a9a294; font-size: 14px; margin-bottom: 6px; }
-.win .price { font-size: 17px; font-weight: 800; color: #ffcb05; margin-bottom: 12px; min-height: 22px; }
+.win h3 { margin: 0 0 2px; font-size: 28px; }
+.win .big img.art { object-fit: contain; background: #ffffff0d; }
+/* Pokédex: all his cards of one Pokémon. */
+.win.list > div { flex: 1; min-width: 0; }
+.win.list .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 22px 18px; margin-top: 16px; max-height: 76vh; overflow: auto; padding: 8px; }
+.win.list .cd .pic { height: auto; aspect-ratio: 245/337; }
+.win .meta { color: #a9a294; font-size: 16px; margin-bottom: 6px; }
+.win .price { font-size: 20px; font-weight: 800; color: #ffcb05; margin-bottom: 12px; min-height: 22px; }
 .win .q { font-weight: 800; margin: 14px 0 6px; }
 .pick { display: flex; flex-wrap: wrap; gap: 6px; }
 .pick button { border: 2px solid #ffffff26; border-radius: 12px; padding: 6px 11px; font-size: 17px; font-weight: 700; }
@@ -164,6 +174,9 @@ body.parent { user-select: text; }
 .ptabs { display: flex; gap: 4px; border-bottom: 1px solid #ffffff26; margin-bottom: 12px; align-items: center; }
 .ptabs button { padding: 8px 14px; font-weight: 600; color: #cbbfae; border-bottom: 2px solid transparent; }
 .ptabs button.on { color: #f3ece2; border-color: #ffcb05; }
+.ptabs #pfind { margin-left: 10px; width: 220px; font: inherit; font-size: 14px; padding: 6px 12px; color: #f3ece2; background: #ffffff1f; border: 1px solid #ffffff26; border-radius: 99px; outline: none; }
+.ptabs #pfind:focus { border-color: #ffcb05; }
+.ptabs button + #pfind { margin-left: auto; }   /* no album menu (Collection tab): the box goes right */
 .ptabs select { margin-left: auto; font: inherit; font-size: 13px; padding: 5px 10px; color: #f3ece2; background: #ffffff1f; border: 0; border-radius: 99px; }
 table { width: 100%; border-collapse: collapse; background: #15161ad9; border-radius: 12px; overflow: hidden; font-size: 13.5px; box-shadow: inset 0 0 0 1px #ffffff1a; backdrop-filter: blur(8px); }
 th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: #cbbfae; background: #ffffff0d; padding: 8px 10px; }
