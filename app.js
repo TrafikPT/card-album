@@ -99,6 +99,7 @@ async function renderAlbum() {
   const all = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: copiesOf(view.db, c.id) }))
     .filter(x => show === 'all' || (show === 'mine') === (x.mine.length > 0));
   const { list, busy } = arrange(all, albumSort, t);
+  seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
   const slots = list.map(({ c, i, mine }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}` }));
   app.innerHTML = binderHtml({ title: set.name, count: `${a ? albumHave(a) : 0} of ${set.official}`, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
     ctrl: controls(SORT_NAMES, albumSort, true, busy) + (window.VIEWER ? '' : `<div class="chips"><button class="chip" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Every card of this set with its price, dearest first">€ Card list</button></div>`) });
@@ -173,6 +174,7 @@ function renderMine() {
     all.push({ c, i: all.length, mine: copiesOf(c.db, c.id) });
   }
   const { list, busy } = arrange(all, mineSort, t);
+  seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
   const slots = list.map(({ c, mine }) => pocket(c, mine, c.n, { cap: c.name }));
   app.innerHTML = binderHtml({ title: 'My cards', slots, tabKey: 'mine', count: typeSel.size ? `${list.length} of ${keys.size} cards` : `${keys.size} cards`, ctrl: controls(MINE_SORTS, mineSort, false, busy) });
 }
@@ -204,10 +206,12 @@ function renderDex() {
     Promise.all(dbs.map(db => loadInfo(db, waiting.filter(k => k.startsWith(db + ':')).map(k => k.slice(3))))).then(() => { if (t === tick) render(); });
   }
   const slots = [];
+  seq = [];                                         // the card window's arrows step through each of his cards, Pokémon by Pokémon
   DEX.forEach((name, i) => {
     const n = i + 1, l = (by[n] || []).filter(x => typeOk(inf(x)));
     if (typeSel.size && !l.length) return;          // a missing Pokémon has no card yet, so no card type: picked types show only his
     if ((show === 'mine' && !l.length) || (show === 'missing' && l.length)) return;
+    l.forEach(x => { const k = `${x.c.db}:${x.c.id}`; seen[k] = x.c; if (!seq.some(s => s.k === k)) seq.push({ k, slot: slots.length }); });
     slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs: `data-dex="${n}"`, cap: `#${n} ${name}` }) : dexMiss(n, name));
   });
   app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${Object.keys(by).length} of ${DEX.length}`, ctrl: controls({}, null, true, waiting.length > 0) });
@@ -297,6 +301,7 @@ function renderSearch() {
   const sortSel = r?.length ? `${showBtns}<select id="sortBy">${Object.entries(opts).map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '';
   const yours = r?.length ? ` · ${r.filter(ownsResult).length} yours` : '';
   const shown = r && [...r].filter(SHOW_RESULT[searchShow]).sort(SORT_BY[sort]);
+  seq = (shown || []).map(c => ({ k: `${c.db}:${c.id}` }));
   const none = r?.length && !shown.length ? `<p class="hint">${searchShow === 'mine' ? 'None of these are yours yet.' : 'You have all of these!'}</p>` : '';
   if (inSet) {
     const key = `${esc(inSet.db)}:${esc(inSet.id)}`;
@@ -320,6 +325,30 @@ const resultCard = (c, cap) => `<div class="res ${ownsResult(c) ? 'owned' : ''}"
 // ---------- the card window ----------
 let cur = null;
 const pick = { lang: { en: 'en', ja: 'ja' }, ver: 'normal' };
+// The ‹ › arrows (and arrow keys, and a swipe on the iPad) step through the cards of the screen behind the window:
+// the album, My cards, the Pokédex (his cards only) or the search results, in the order shown. slot: the card's
+// pocket in the binder, so the binder behind turns to the page of the card shown.
+let seq = [];
+const seqAt = () => cur ? seq.findIndex(x => x.k === `${cur.db}:${cur.card.id}`) : -1;
+function stepCard(d) {
+  const i = seqAt(), x = i < 0 ? null : seq[i + d];
+  if (!x) return;
+  if (x.slot != null) { const p = Math.floor(x.slot / (6 * colsNow())); if (p !== view.page) { view.page = p; render(); } }
+  openCard(x.k.slice(0, 2), x.k.slice(3));
+}
+function cardNav() {
+  const i = seqAt(); if (i < 0) return '';
+  const nx = seq[i + 1] && seen[seq[i + 1].k];    // start loading the next card's sharp picture
+  if (nx?.img) loadSharp({ ...nx, db: seq[i + 1].k.slice(0, 2) }, bigLang(seq[i + 1].k.slice(0, 2), nx.id));
+  return `<button class="cnav l" data-step="-1" ${i > 0 ? '' : 'disabled'}>‹</button><button class="cnav r" data-step="1" ${i < seq.length - 1 ? '' : 'disabled'}>›</button>`;
+}
+let touchX = null;
+modal.addEventListener('touchstart', ev => { touchX = ev.touches[0].clientX; }, { passive: true });
+modal.addEventListener('touchend', ev => {
+  const dx = ev.changedTouches[0].clientX - touchX;
+  if (touchX != null && Math.abs(dx) > 60 && modal.querySelector('.cnav')) stepCard(dx < 0 ? 1 : -1);
+  touchX = null;
+}, { passive: true });
 async function openCard(db, id) {
   const brief = seen[`${db}:${id}`]; if (!brief) return;
   cur = { db, card: { ...brief, db }, detail: null }; pick.ver = 'normal'; drawCard();
@@ -355,10 +384,10 @@ function drawCard() {
   if (!vers.some(v => v[0] === pick.ver)) pick.ver = 'normal';
   const setName = detail?.setName || card.setName || '';
   if (window.VIEWER) {                             // iPad: just the big picture
-    modal.innerHTML = `<div class="win only"><button class="close" data-close="1">✕</button><div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div></div>`;
+    modal.innerHTML = `${cardNav()}<div class="win only"><button class="close" data-close="1">✕</button><div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div></div>`;
     return modal.classList.add('on');
   }
-  modal.innerHTML = `<div class="win"><button class="close" data-close="1">✕</button>
+  modal.innerHTML = `${cardNav()}<div class="win"><button class="close" data-close="1">✕</button>
     <div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div>
     <div style="flex:1"><h3>${esc(card.name)}</h3>
       <div class="meta">${esc(setName)}${setName ? ' · ' : ''}No. ${esc(card.n)}${detail?.rarity ? ' · ' + esc(detail.rarity) : ''}</div>
@@ -515,7 +544,7 @@ const priceOf = c => { const p = prices[`${c.db}:${c.id}`]; return !p ? null : (
 async function loadPrices(db, ids) { Object.entries(await api.cards(db, ids, DAY)).forEach(([id, d]) => { if (d) prices[`${db}:${id}`] = d; }); }
 
 async function renderParent() {
-  const t = ++tick; view.tab = view.tab || 'coll';
+  const t = ++tick; view.tab = view.tab || 'coll'; seq = [];   // no arrows in the card window from Prices
   if (!view.loaded) {
     drawParent(true);
     for (const db of ['en', 'ja']) { const ids = [...new Set(col.copies.filter(c => c.db === db).map(c => c.id))]; if (ids.length) await loadPrices(db, ids); }
@@ -624,7 +653,7 @@ function render() {
   return n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent() : renderMine();
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step]');
   if (!t) { if (ev.target === modal) modal.classList.remove('on'); return; }
   const d = t.dataset;
   if (d.go) go({ name: d.go });
@@ -632,6 +661,7 @@ document.addEventListener('click', ev => {
   else if (d.new) openPicker();
   else if (d.card) openCard(d.card.slice(0, 2), d.card.slice(3));
   else if (d.dex) openDex(+d.dex);
+  else if (d.step) stepCard(+d.step);
   else if (d.find) runSearch(d.find);
   else if (d.pg) { view.page += +d.pg; render(); }
   else if (d.close) modal.classList.remove('on');
@@ -665,6 +695,7 @@ document.addEventListener('change', ev => {
 document.addEventListener('input', ev => { if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); } });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') modal.classList.remove('on');
+  if (modal.classList.contains('on') && modal.querySelector('.cnav') && ev.target.tagName !== 'INPUT' && ['ArrowRight', 'ArrowLeft'].includes(ev.key)) return stepCard(ev.key === 'ArrowRight' ? 1 : -1);
   if (modal.classList.contains('on') || ev.target.tagName === 'INPUT' || !['album', 'mine', 'dex'].includes(view.name)) return;
   if (ev.key === 'ArrowRight') { view.page++; render(); } else if (ev.key === 'ArrowLeft') { view.page--; render(); }
 });
