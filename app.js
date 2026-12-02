@@ -268,6 +268,7 @@ const priceTag = c => {
   return [p.p != null && eur(p.p), p.rev && p.ph != null && `✨ ${eur(p.ph)}`].filter(Boolean).join(' · ') || 'no price';
 };
 async function loadResultPrices() {
+  if (window.VIEWER) return;                        // the iPad shows no prices
   const v = view, todo = v.results.filter(c => !prices[`${c.db}:${c.id}`]);
   for (let k = 0; k < todo.length && view === v; k += 24) {
     const chunk = todo.slice(k, k + 24);
@@ -294,8 +295,8 @@ const SORT_BY = {
 
 function renderSearch() {
   const r = view.results, sets = view.sets || [], inSet = view.set;
-  const opts = inSet ? { num: 'Card number', dear: 'Price: high to low', cheap: 'Price: low to high' }
-    : { new: 'Newest sets first', old: 'Oldest sets first', dear: 'Price: high to low', cheap: 'Price: low to high' };
+  const bySet = inSet ? { num: 'Card number' } : { new: 'Newest sets first', old: 'Oldest sets first' };
+  const opts = window.VIEWER ? bySet : { ...bySet, dear: 'Price: high to low', cheap: 'Price: low to high' };   // the iPad has no prices
   const sort = opts[searchSort] ? searchSort : Object.keys(opts)[0];
   const showBtns = `<div class="chips">${[['all', 'All'], ['mine', '⭐ Mine'], ['miss', '👻 Missing']].map(([k, l]) => `<button class="chip ${searchShow === k ? 'on' : ''}" data-sshow="${k}">${l}</button>`).join('')}<span class="sep"></span></div>`;
   const sortSel = r?.length ? `${showBtns}<select id="sortBy">${Object.entries(opts).map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '';
@@ -307,7 +308,7 @@ function renderSearch() {
     const key = `${esc(inSet.db)}:${esc(inSet.id)}`;
     app.innerHTML = `<div class="top">${view.q ? `<button class="back" data-find="${esc(view.q)}">← “${esc(view.q)}”</button>` : '<button class="back" data-go="shelf">← Albums</button>'}
       <h1>${esc(inSet.name || '…')}</h1><span class="cnt">${r ? r.length + ' cards' + yours : 'Loading…'}</span><span class="grow"></span>${sortSel}
-      <button class="back" data-pack="${key}">📦 Add by number</button><button class="back" data-album="${key}">Open binder</button></div>
+      ${window.VIEWER ? '' : `<button class="back" data-pack="${key}">📦 Add by number</button><button class="back" data-album="${key}">Open binder</button>`}</div>
       <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none : ''}</div></div>`;
     return;
   }
@@ -318,9 +319,10 @@ function renderSearch() {
     ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : ''}</div></div>`}`;
 }
 // One search result: the card, its price (normal · ✨ holo) and the quick-add buttons.
-const resultCard = (c, cap) => `<div class="res ${ownsResult(c) ? 'owned' : ''}">${pocket(c, copiesOf(c.db, c.id), c.n, { plain: true, own: true, q: 'high', cap })}
-  <div class="qa"><span class="pr" data-pr="${esc(c.db)}:${esc(c.id)}">${priceTag(c)}</span>
-    <button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="normal" title="Add a copy">＋</button><button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="reverse" title="Add a holo copy">✨</button></div></div>`;
+// The iPad: small pictures (an old iPad, up to 200 results) and no price or add buttons.
+const resultCard = (c, cap) => `<div class="res ${ownsResult(c) ? 'owned' : ''}">${pocket(c, copiesOf(c.db, c.id), c.n, { plain: true, own: true, q: window.VIEWER ? 'low' : 'high', cap })}
+  ${window.VIEWER ? '</div>' : `<div class="qa"><span class="pr" data-pr="${esc(c.db)}:${esc(c.id)}">${priceTag(c)}</span>
+    <button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="normal" title="Add a copy">＋</button><button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="reverse" title="Add a holo copy">✨</button></div></div>`}`;
 
 // ---------- the card window ----------
 let cur = null;

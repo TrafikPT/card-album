@@ -4,8 +4,9 @@ header { -webkit-backdrop-filter: blur(18px) saturate(1.4); padding-left: 18px; 
 .tile, table { -webkit-backdrop-filter: blur(8px); }
 body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 
-/* Nothing to add, search or price here. */
-header .search, header .seg, .tabs button.new { display: none; }
+/* Nothing to add or price here (search only looks). */
+header .seg, .tabs button.new { display: none; }
+input { -webkit-user-select: text; }               /* else the body's user-select: none stops typing in the search box */
 
 /* A smaller screen: slimmer side tabs and arrows, so the cards stay as big as they can. */
 main { padding: 10px 12px 12px; }

@@ -7,20 +7,52 @@ document.documentElement.classList.add('viewer');
 // TCGdex pictures as .jpg: older iPads can't show .webp. Other sources are .png already.
 window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg'); };
 
+// Search (2026-12-02) asks TCGdex straight from the iPad, like main.js does on the Mac (sets(), set(), search()),
+// without prices; set lists are kept until the page is reloaded.
 (function () {
   var D = window.ALBUM_DATA || { collection: null, sets: {}, cards: {} };
+  var API = 'https://api.tcgdex.net/v2', EXTRA = window.EXTRA_PICS || {};   // pictures.js: app/pictures.json
   var none = function () { return Promise.reject(new Error('not on the iPad')); };
+  var get = function (url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); }); };
+  var withImg = function (db, c) { var x = EXTRA[db + ':' + c.id]; return c.img || !x ? c : Object.assign({}, c, { img: x }); };
+  var setLists = {};
+  function sets(db) {                                // newest first, without TCG Pocket (the mobile game)
+    if (!setLists[db]) {
+      setLists[db] = Promise.all([get(API + '/' + db + '/sets'), db === 'en' ? get(API + '/en/series/tcgp').then(function (s) { return s.sets.map(function (x) { return x.id; }); }) : []])
+        .then(function (r) {
+          return r[0].filter(function (s) { return r[1].indexOf(s.id) < 0; })
+            .map(function (s) { return { id: s.id, name: s.name, logo: s.logo || null, symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official }; }).reverse();
+        })
+        .catch(function (e) { delete setLists[db]; throw e; });
+    }
+    return setLists[db];
+  }
   window.api = {
     load: function () { return Promise.resolve(D.collection); },
     save: function () { return Promise.resolve(); },               // a viewer: nothing is ever changed here
-    set: function (db, id) { var s = D.sets[db + ':' + id]; return s ? Promise.resolve(s) : none(); },
+    set: function (db, id) {
+      var s = D.sets[db + ':' + id]; if (s) return Promise.resolve(s);
+      return get(API + '/' + db + '/sets/' + encodeURIComponent(id)).then(function (d) {
+        var cards = d.cards.map(function (c) { return withImg(db, { id: c.id, n: c.localId, name: c.name, img: c.image || null }); });
+        return { id: d.id, name: d.name, logo: d.logo || null, official: Math.min(d.cardCount.official || cards.length, cards.length), cards: cards };
+      });
+    },
     card: function (db, id) { var c = D.cards[db + ':' + id]; return c ? Promise.resolve(c) : none(); },
     cards: function (db, ids) {
       var out = {}; ids.forEach(function (id) { out[id] = D.cards[db + ':' + id] || null; });
       return Promise.resolve(out);
     },
-    sets: function () { return Promise.resolve([]); },
-    search: function () { return Promise.resolve([]); },
+    sets: sets,
+    search: function (q) {                           // international cards by name, newest sets first (Japanese ones by their set)
+      return Promise.all([get(API + '/en/cards?name=' + encodeURIComponent(q)), sets('en')]).then(function (r) {
+        var names = {}, order = {};
+        r[1].forEach(function (s, i) { names[s.id] = s.name; order[s.id] = i; });
+        return r[0].map(function (c) {
+          var set = c.id.slice(0, c.id.lastIndexOf('-'));
+          return withImg('en', { id: c.id, n: c.localId, name: c.name, img: c.image || null, set: set, setName: names[set], rank: order[set] });
+        }).filter(function (c) { return c.setName; }).sort(function (a, b) { return a.rank - b.rank; }).slice(0, 200);
+      });
+    },
     warm: function () {},
     exportCsv: function () { return Promise.resolve(null); },
   };
