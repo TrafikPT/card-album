@@ -128,11 +128,12 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .sheet .cd .cap { font-size: 13px; height: 17px; margin-top: 11px; }
 
 /* ---------- windows on top ---------- */
-#modal { position: fixed; inset: 0; background: #000b; display: none; align-items: center; justify-content: center; z-index: 10; }
+/* Windows stay below the header: its drag strip would swallow clicks on the ✕ even when drawn over it. */
+#modal { position: fixed; inset: 0; padding-top: 62px; background: #000b; display: none; align-items: center; justify-content: center; z-index: 10; }
 #modal.on { display: flex; }
 .win { position: relative; background: #1f2127; border-radius: 20px; padding: 22px; display: flex; gap: 26px; width: min(1100px, 94vw); box-shadow: 0 20px 50px #000c, inset 0 0 0 2px #ffffff14; }
 /* The card as big as the screen's height allows (max 640px wide), so its text can be read. */
-.win .big { width: min(640px, calc((90vh - 44px) * 245 / 337), 60vw); flex: none; }
+.win .big { width: min(640px, calc((100vh - 62px - 44px - 48px) * 245 / 337), 60vw); flex: none; }
 .win .big img, .win .big .noimg { width: 100%; aspect-ratio: 245/337; border-radius: 12px; box-shadow: 0 4px 14px #0008; display: block; }
 .win h3 { margin: 0 0 2px; font-size: 28px; }
 .win .big img.art { object-fit: contain; background: #ffffff0d; }
