@@ -2,22 +2,31 @@
 /* Safari before 18 needs the -webkit- name for the see-through panels. */
 header { -webkit-backdrop-filter: blur(18px) saturate(1.4); padding-left: 18px; padding-top: env(safe-area-inset-top); height: calc(62px + env(safe-area-inset-top)); }
 .tile, table { -webkit-backdrop-filter: blur(8px); }
+.rail, .tpop { -webkit-backdrop-filter: blur(20px) saturate(1.3); }
 body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 
 /* Nothing to add or price here (search only looks). */
-header .seg, .tabs button.new { display: none; }
+#bPar, .rail .add { display: none; }               /* no Prices, no "＋ New deck" / "＋ New album" */
 input { -webkit-user-select: text; }               /* else the body's user-select: none stops typing in the search box */
 
-/* A smaller screen: slimmer side tabs and arrows, so the cards stay as big as they can. */
+/* A smaller screen: a slimmer side column and arrows, so the cards stay as big as they can. */
 main { padding: 10px 12px 12px; }
-.tabs { width: 124px; padding-top: 52px; max-height: calc(100vh - 140px); -webkit-overflow-scrolling: touch; }
-.tabs button { margin-left: 10px; font-size: 12px; }
-.types { margin: 0 4px 8px 10px; }
+.rail { width: 168px; padding: 8px; margin: 52px 6px 0 0; max-height: calc(100vh - 140px); -webkit-overflow-scrolling: touch; }
+.rail .nav { grid-template-columns: 34px 1fr auto; column-gap: 8px; padding: 6px; }
+.rail .ic, .rail .av img { width: 34px; height: 34px; }
+.rail .ring img { width: 30px; }
+.rail .fan img { width: 20px; left: 7px; }
+.rail .nav b { font-size: 13px; } .rail .nav small { font-size: 11px; }
+.rail .ok { width: 18px; height: 18px; font-size: 11px; }
+.rail .set { grid-template-columns: 44px 1fr; column-gap: 6px; padding: 6px; }
+.rail .set img, .rail .set .lg { width: 44px; }
+.rail .set b { font-size: 12px; }
+.tpop { width: 360px; }
 .snav { padding: 0 6px; }
 .snav button { width: 48px; height: 48px; font-size: 26px; }
 .binder { padding: 10px; grid-template-columns: auto 26px auto; }
 .rings i { width: 22px; height: 10px; }
-.wrap { --chrome: 250px; --aside: calc(360px + var(--cols) * 24px); }
+.wrap { --chrome: 250px; --aside: calc(400px + var(--cols) * 24px); }
 .cd:hover .pic { transform: none; }
 /* The title bar: an album's show + sort buttons must fit beside its name on a 1024-wide screen. */
 .wrap .top { gap: 10px; }

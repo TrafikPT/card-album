@@ -2,34 +2,39 @@
 /* global api */                                 // provided by preload.js
 const FLAG = { en: '🇬🇧', it: '🇮🇹', es: '🇪🇸', pt: '🇵🇹', fr: '🇫🇷', de: '🇩🇪', ja: '🇯🇵' };
 const LANGS = { en: ['en', 'it', 'es', 'pt', 'fr', 'de'], ja: ['ja'] };
-const COLORS = ['#c0392b', '#7d3c98', '#1f7a6d', '#2f6fdd', '#b9770e', '#34495e', '#a93276', '#2e8b57'];
 const DAY = 864e5;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const eur = x => x == null ? '–' : '€' + x.toFixed(2);
 const app = $('#app'), modal = $('#modal');
 
-// The collection: albums on the shelf, and one entry per physical card ("copy").
-let col = { v: 1, albums: [], copies: [] };
+// The collection: albums on the shelf, one entry per physical card ("copy"), and his playing decks.
+// A copy with "deck" (a deck's id) is in that deck, not in the binder: albums, the Pokédex and search count only
+// binder copies; My cards and Prices count everything he owns. A deck: { id, name, energy: { Fighting: 18 },
+// want: [{ db, id, n, name, img, qty }] } (cards still to get for it; basic Energy is only a count per type).
+let col = { v: 1, albums: [], copies: [], decks: [] };
 let view = { name: 'mine' };
 let tick = 0;                                    // drops renders that were overtaken by a newer one
 const setCache = {}, seen = {}, prices = {};
 const getSet = async (db, id) => setCache[`${db}:${id}`] || (setCache[`${db}:${id}`] = await api.set(db, id));   // written out in full: the old iPad's Safari can't read the short form
 const save = () => api.save(col);
 const copiesOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id);
-const colorOf = a => COLORS[[...(a.db + a.id)].reduce((s, ch) => s + ch.charCodeAt(0), 0) % COLORS.length];
-const albumHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && c.main).map(c => c.id)).size;
-// Albums in the side tabs: only those with at least one of his cards, plus the one open now
+const binderOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id && !c.deck);
+const deckOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id && c.deck);
+const albumHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && c.main && !c.deck).map(c => c.id)).size;
+// Albums in the side tabs: only those with at least one of his cards in the binder, plus the one open now
 // (so a new album can be filled). Empty albums stay in the collection file, just hidden.
-const shelfAlbums = () => col.albums.filter(a => col.copies.some(c => c.db === a.db && c.set === a.id) || (view.name === 'album' && view.db === a.db && view.id === a.id));
+const shelfAlbums = () => col.albums.filter(a => col.copies.some(c => c.db === a.db && c.set === a.id && !c.deck) || (view.name === 'album' && view.db === a.db && view.id === a.id));
 const mineCount = () => new Set(col.copies.map(c => `${c.db}:${c.id}`)).size;
 
 // There is no shelf screen: "Albums" (header, logo, "← Albums" in search) goes back to the binder he was last in,
 // on the same page; at the start, "My cards".
 let lastAlbums = view;
 function go(v) {
-  if (['albums', 'shelf'].includes(v.name)) v = lastAlbums;
-  if (['mine', 'album', 'dex'].includes(v.name)) lastAlbums = v;
+  if (['albums', 'shelf', 'decks'].includes(v.name)) v = lastAlbums;
+  if (['mine', 'album', 'dex', 'deck'].includes(v.name)) lastAlbums = v;
+  if (v.name !== 'search') deckAdd = null;          // "＋ Add cards" to a deck lasts only while searching for them
+  typeOpen = false;
   view = v; if (v.name !== 'search') $('#q').value = ''; window.scrollTo(0, 0); render(); }
 
 // ---------- pictures ----------
@@ -48,28 +53,33 @@ function pic(card, lang, q = 'low') {
 // A picture that fails to load falls back to the English one, then to a plain placeholder.
 document.addEventListener('error', ev => {
   const t = ev.target; if (t.tagName === 'IMG' && t.closest('.setlist')) return t.remove();   // a missing set logo
+  if (t.tagName === 'IMG' && t.closest('.rail .set')) return t.replaceWith(Object.assign(document.createElement('span'), { className: 'lg', textContent: '📘' }));
   if (t.tagName !== 'IMG' || !t.closest('.cd, .big, td')) return;
   if (t.dataset.fb) { t.src = t.dataset.fb; delete t.dataset.fb; }
   else t.outerHTML = `<div class="noimg"><b>${esc(t.alt)}</b></div>`;
 }, true);
 
+// opts: away (his only copies are in decks: faded, blue 🎴 and "in a deck"), inDecks (how many more are in decks: "🎴 2"),
+// need (a deck still wants N: blue dashed frame), own (search: green ✓), plain (shown in colour though not owned).
 function pocket(card, copies, label, opts = {}) {
   seen[`${card.db}:${card.id}`] = card;
   const have = copies.length > 0, langs = [...new Set(copies.map(c => c.lang))];
-  const bd = have ? `<div class="bd">${langs.map(l => `<span>${FLAG[l] || l}</span>`).join('')}${copies.some(c => c.ver !== 'normal') ? '<span>✨</span>' : ''}${copies.length > 1 ? `<span class="x">×${copies.length}</span>` : ''}</div>` : '';
+  const chips = (have ? langs.map(l => `<span>${FLAG[l] || l}</span>`).join('') + (copies.some(c => c.ver !== 'normal') ? '<span>✨</span>' : '') + (copies.length > 1 ? `<span class="x">×${copies.length}</span>` : '') : '')
+    + (opts.away ? '<span class="dk">in a deck</span>' : '') + (opts.inDecks ? `<span class="dk">🎴 ${opts.inDecks}</span>` : '') + (opts.need ? `<span class="dk">need ${opts.need}</span>` : '');
   const attrs = opts.attrs || `data-card="${esc(card.db)}:${esc(card.id)}"`;
-  const ghost = !have && !opts.plain;              // search results are shown in colour even when not owned
-  return `<button class="cd ${ghost ? 'miss' : 'have'}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost ? `<span class="num">${esc(label)}</span>` : ''}${bd}${opts.own && have ? '<span class="own">✓</span>' : ''}</div>
+  const ghost = !have && !opts.plain && !opts.need;   // search results are shown in colour even when not owned
+  const cls = opts.need && !have ? 'want' : ghost ? `miss${opts.away ? ' indeck' : ''}` : 'have';
+  return `<button class="cd ${cls}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost && !opts.away ? `<span class="num">${esc(label)}</span>` : ''}${chips ? `<div class="bd">${chips}</div>` : ''}${opts.own ? '<span class="own">✓</span>' : opts.away ? '<span class="own dk">🎴</span>' : ''}</div>
     <div class="cap">${esc(opts.cap ?? `${label} ${card.name}`)}</div></button>`;
 }
 
 // ---------- binder (the only screen on the kid side: "My cards" or one album) ----------
 // count: "4 of 196" or "38 cards"; ctrl: the show / sort buttons in the title bar; logo: the set's logo, before its name.
-// The type filter sits above the side tabs.
+// The type filter is the "Types ▾" button in the title bar.
 // 4 pockets a row (12-pocket pages) when the window is wide enough for the cards to stay nearly as big as with 3
 // (the numbers match --chrome and --aside in app.css).
 function colsNow() {
-  const ch = c => Math.min((innerHeight - 318) / 3, (innerWidth - 540 - c * 24) / (2 * c) * 1.37);
+  const ch = c => Math.min((innerHeight - 318) / 3, (innerWidth - 600 - c * 24) / (2 * c) * 1.37);
   return ch(4) >= ch(3) * 0.9 ? 4 : 3;
 }
 let resizeTimer;
@@ -78,16 +88,12 @@ function binderHtml({ title, slots, tabKey, count, ctrl = '', logo }) {
   const cols = colsNow(), per = cols * 3, spreads = Math.max(1, Math.ceil(slots.length / (2 * per)));
   view.page = Math.max(0, Math.min(spreads - 1, view.page || 0));
   const pg = k => `<div class="pg">${slots.slice((view.page * 2 + k) * per, (view.page * 2 + k + 1) * per).join('')}</div>`;
-  const tab = (key, attrs, color, name, small) => `<button class="${key === tabKey ? 'on' : ''}" ${attrs} style="--c:${color}">${esc(name)}<small>${small}</small></button>`;
   const prev = `<button data-pg="-1" ${view.page === 0 ? 'disabled' : ''}>‹</button>`, next = `<button data-pg="1" ${view.page >= spreads - 1 ? 'disabled' : ''}>›</button>`;
   const pages = `Pages ${view.page * 2 + 1}–${view.page * 2 + 2} of ${spreads * 2}`;
   return `<div class="wrap" style="--cols:${cols}">
-    <div class="tabs">${typeGrid()}${tab('mine', 'data-go="mine"', '#e58a1f', 'My cards', `${mineCount()} cards`)}
-      ${DEX.length ? tab('dex', 'data-go="dex"', '#d8352a', 'Pokédex', `${Object.keys(dexCards()).length} of ${DEX.length}`) : ''}
-      ${shelfAlbums().map(a => tab(`${a.db}:${a.id}`, `data-album="${esc(a.db)}:${esc(a.id)}"`, colorOf(a), a.name, `${albumHave(a)} of ${a.official}`)).join('')}
-      <button class="new" data-new="1">＋ New album</button></div>
+    ${rail(tabKey)}
     <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<h1>${esc(title)}</h1>
-      <span class="cnt">${count}</span><span class="grow"></span>${ctrl}<span class="pages">${pages}</span></div>
+      <span class="cnt">${count}</span><span class="grow"></span>${typeMenu()}${ctrl}<span class="pages">${pages}</span></div>
       <div class="row"><div class="snav">${prev}</div><div class="binder">${pg(0)}<div class="rings"><i></i><i></i><i></i></div>${pg(1)}</div><div class="snav">${next}</div></div></div></div>`;
 }
 
@@ -96,11 +102,11 @@ async function renderAlbum() {
   let set; try { set = await getSet(view.db, view.id); } catch { return fail(); }
   if (t !== tick) return;
   // Which pockets show (all / his / missing, picked types) and their order; each card keeps its own number and ★ for secret cards.
-  const all = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: copiesOf(view.db, c.id) }))
+  const all = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length }))
     .filter(x => show === 'all' || (show === 'mine') === (x.mine.length > 0));
   const { list, busy } = arrange(all, albumSort, t);
   seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
-  const slots = list.map(({ c, i, mine }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}` }));
+  const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away }));
   app.innerHTML = binderHtml({ title: set.name, count: `${a ? albumHave(a) : 0} of ${set.official}`, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
     ctrl: controls(SORT_NAMES, albumSort, true, busy) + (window.VIEWER ? '' : `<div class="chips"><button class="chip" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Every card of this set with its price, dearest first">€ Card list</button></div>`) });
 }
@@ -137,9 +143,59 @@ function arrange(all, sort, t) {
   }
   return { list: all.filter(x => typeOk(inf(x))).sort((x, y) => ALBUM_SORT[sort](x, y) || x.i - y.i), busy: waiting.length > 0 };
 }
-function typeGrid() {
-  return `<div class="types">${Object.entries(TYPE_ICON).map(([k, [icon, c]]) => `<button class="${typeSel.has(k) ? 'on' : ''}" data-type="${k}" title="${k}" style="--t:${c}">${icon}</button>`).join('')}
-    ${typeSel.size ? '<button class="clr" data-type="">✕ all types</button>' : ''}</div>`;
+// Each type's symbol, drawn white on the type's colour (24×24; the cut-out lines use the colour, --t).
+const TYPE_SVG = {
+  Grass: '<path d="M4 20C4 10 10 4 20 4c0 10-6 16-16 16z"/><path d="M5 19L14 10" stroke="var(--t)" stroke-width="1.6" fill="none"/>',
+  Fire: '<path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-4 1-6 1-9z"/>',
+  Water: '<path d="M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13z"/>',
+  Lightning: '<path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>',
+  Psychic: '<path fill-rule="evenodd" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/>',
+  Fighting: '<path d="M5 10a2 2 0 0 1 2-2h10a3 3 0 0 1 3 3v4a5 5 0 0 1-5 5H9a4 4 0 0 1-4-4z"/><path d="M9 8v4M12.5 8v4M16 8v4" stroke="var(--t)" stroke-width="1.6"/><rect x="7" y="4" width="10" height="4" rx="2"/>',
+  Darkness: '<path d="M15 3a9 9 0 1 0 6 15A8 8 0 0 1 15 3z"/>',
+  Metal: '<path fill-rule="evenodd" d="M12 2l9 5v10l-9 5-9-5V7zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/>',
+  Fairy: '<path d="M12 1.5l2.6 7.9 7.9 2.6-7.9 2.6L12 22.5l-2.6-7.9L1.5 12l7.9-2.6z"/>',
+  Dragon: '<path d="M3 21C9 16 10 9 8 2c5 3 8 8 8 12 2-1 3-3 3.5-5 2 5 0 11-6 12z"/>',
+  Colorless: '<path d="M12 2l3 7h7l-5.6 4.4 2.1 7.6L12 16.6 5.5 21l2.1-7.6L2 9h7z"/>',
+  Trainer: '<path d="M3 15a9 9 0 0 1 18 0z"/><rect x="1.5" y="15" width="21" height="3" rx="1.5"/><circle cx="12" cy="10.5" r="2" fill="var(--t)"/>' };
+const typeSvg = (k, sz) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="#fff" style="--t:${TYPE_ICON[k][1]}">${TYPE_SVG[k]}</svg>`;
+const typeDot = (k, sz) => `<span class="tg" style="--t:${TYPE_ICON[k][1]}">${typeSvg(k, sz)}</span>`;
+// The type filter: "Types ▾" in the title bar shows the picked types; it opens a grid of them by name (closes on a click elsewhere).
+let typeOpen = false;
+function typeMenu() {
+  const pop = typeOpen ? `<div class="tpop"><h4>Show only these types</h4><div class="g">${Object.keys(TYPE_ICON).map(k =>
+    `<button class="ty ${typeSel.has(k) ? 'on' : ''}" data-type="${k}" style="--t:${TYPE_ICON[k][1]}">${typeDot(k, 16)}${k === 'Lightning' ? 'Electric' : k}</button>`).join('')}</div>
+    ${typeSel.size ? '<button class="clr" data-type="">✕ Show all types</button>' : ''}</div>` : '';
+  return `<div class="tmenu"><button class="tbtn ${typeSel.size ? 'on' : ''}" data-typepop="1">Types${[...typeSel].map(k => typeDot(k, 12)).join('')} ▾</button>${pop}</div>`;
+}
+
+// ---------- the side column: My cards and the Pokédex, then his decks and the sets ----------
+// Decks and Sets fold on a click of their heading (kept in localStorage.fold; Sets start folded). A folded group still
+// shows the deck or set open now. Sets are the albums with binder cards (shelfAlbums).
+const fold = JSON.parse(localStorage.fold || '{"sets":true}');
+const setFold = k => { fold[k] = !fold[k]; localStorage.fold = JSON.stringify(fold); render(); };
+const DEX_GOAL = 480;
+function rail(key) {
+  const fan = [], seenK = new Set();
+  for (const c of [...col.copies].reverse()) { const k = `${c.db}:${c.id}`; if (c.img && !seenK.has(k)) { seenK.add(k); fan.push(c); } if (fan.length === 3) break; }
+  const got = Object.keys(dexCards()).filter(n => n <= DEX_GOAL).length, pct = Math.round(got / DEX_GOAL * 100);
+  const nav = (on, attrs, icon, name, small, end = '') => `<button class="nav ${on ? 'on' : ''}" ${attrs}>${icon}<b>${esc(name)}</b><small>${small}</small>${end}</button>`;
+  const head = (k, label, n, peek) => `<button class="sh" data-fold="${k}"><span class="chev">${fold[k] ? '▸' : '▾'}</span>${label}${fold[k] ? peek : ''}<span class="n">${n}</span></button>`;
+  const deckRow = d => {
+    const art = deckStar(d), have = deckHave(d), want = wantCount(d);
+    return nav(key === `deck:${d.id}`, `data-deck="${esc(d.id)}"`, `<span class="ic av" style="--c:${deckColor(d)}">${art ? `<img src="${onDisk(DEX_ART(art))}" alt="">` : '🎴'}</span>`,
+      d.name, want ? `${have} / 60 · ${want} to get` : `${have} / 60`, have === 60 && !want ? '<span class="ok">✓</span>' : '');
+  };
+  const setRow = a => `<button class="set ${key === `${a.db}:${a.id}` ? 'on' : ''}" data-album="${esc(a.db)}:${esc(a.id)}">${a.logo ? `<img src="${a.logo}.png" alt="">` : '<span class="lg">📘</span>'}
+    <b>${esc(a.name)} <small>${albumHave(a)}/${a.official}</small></b><span class="bar"><i style="width:${Math.max(3, albumHave(a) / a.official * 100)}%"></i></span></button>`;
+  const decks = fold.decks ? col.decks.filter(d => key === `deck:${d.id}`) : col.decks, sets = shelfAlbums();
+  const peek = `<span class="peek">${col.decks.slice(0, 3).map(d => deckStar(d) ? `<img src="${onDisk(DEX_ART(deckStar(d)))}" style="--c:${deckColor(d)}" alt="">` : '').join('')}</span>`;
+  return `<nav class="rail">
+    ${nav(key === 'mine', 'data-go="mine"', `<span class="ic fan">${fan.map(c => `<img src="${picUrl(c.img)}" alt="">`).join('')}</span>`, 'My cards', `${mineCount()} cards`)}
+    ${DEX.length ? nav(key === 'dex', 'data-go="dex"', `<span class="ic ring" style="--p:${pct}%"><img src="${onDisk(DEX_ART(25))}" alt=""></span>`, 'Pokédex', `${got} of ${DEX_GOAL} · ${pct}%`) : ''}
+    ${col.decks.length || !window.VIEWER ? head('decks', 'Decks', col.decks.length, peek) + decks.map(deckRow).join('')
+      + (fold.decks ? '' : '<button class="add" data-newdeck="1">＋ New deck</button>') : ''}
+    ${head('sets', 'Sets', sets.length, '') + (fold.sets ? sets.filter(a => key === `${a.db}:${a.id}`) : sets).map(setRow).join('')}
+    ${fold.sets ? '' : '<button class="add" data-new="1">＋ New album</button>'}</nav>`;
 }
 const TYPES = ['Grass', 'Fire', 'Water', 'Lightning', 'Psychic', 'Fighting', 'Darkness', 'Metal', 'Fairy', 'Dragon', 'Colorless'];
 const typeRank = d => d?.types?.length ? (TYPES.indexOf(d.types[0]) + 1 || 12) : d?.cat === 'Trainer' ? 13 : d?.cat === 'Energy' ? 14 : 15;
@@ -175,7 +231,7 @@ function renderMine() {
   }
   const { list, busy } = arrange(all, mineSort, t);
   seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
-  const slots = list.map(({ c, mine }) => pocket(c, mine, c.n, { cap: c.name }));
+  const slots = list.map(({ c, mine }) => pocket(c, mine, c.n, { cap: c.name, inDecks: mine.filter(x => x.deck).length }));
   app.innerHTML = binderHtml({ title: 'My cards', slots, tabKey: 'mine', count: typeSel.size ? `${list.length} of ${keys.size} cards` : `${keys.size} cards`, ctrl: controls(MINE_SORTS, mineSort, false, busy) });
 }
 
@@ -185,11 +241,12 @@ const DEX = window.DEX || [];
 const DEX_ART = n => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${n}.png`;
 const dexOf = c => c.dex || (info[`${c.db}:${c.id}`] || {}).dex || [];
 // His different cards of each Pokémon (by number), rarest first, then newest. A card with two Pokémon is under both.
-function dexCards() {
+// Only the binder's copies; inDecks: only the copies in decks instead.
+function dexCards(inDecks) {
   const by = {}, keys = new Set();
   for (const c of [...col.copies].reverse()) {
-    const k = `${c.db}:${c.id}`; if (keys.has(k)) continue; keys.add(k);
-    const x = { c, mine: copiesOf(c.db, c.id) };
+    const k = `${c.db}:${c.id}`; if (keys.has(k) || !c.deck !== !inDecks) continue; keys.add(k);
+    const x = { c, mine: inDecks ? deckOf(c.db, c.id) : binderOf(c.db, c.id) };
     dexOf(c).forEach(n => { if (n >= 1 && n <= DEX.length) (by[n] = by[n] || []).push(x); });
   }
   const rank = x => rarityRank(x.c.rarity || inf(x)?.rarity);
@@ -198,7 +255,7 @@ function dexCards() {
 }
 const dexMiss = (n, name) => `<button class="cd miss dex" data-dex="${n}"><div class="pic"><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"><span class="num">#${n}</span></div><div class="cap">#${n} ${esc(name)}</div></button>`;
 function renderDex() {
-  const t = ++tick, by = dexCards();
+  const t = ++tick, by = dexCards(), away = dexCards(true);
   // Older cards saved without their Pokédex number, and every card when types are picked: details looked up once.
   const waiting = [...new Set(col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex || typeSel.size)).map(c => `${c.db}:${c.id}`))];
   if (waiting.length) {
@@ -208,18 +265,20 @@ function renderDex() {
   const slots = [];
   seq = [];                                         // the card window's arrows step through each of his cards, Pokémon by Pokémon
   DEX.forEach((name, i) => {
-    const n = i + 1, l = (by[n] || []).filter(x => typeOk(inf(x)));
+    const n = i + 1, l = (by[n] || []).filter(x => typeOk(inf(x))), a = (away[n] || []).filter(x => typeOk(inf(x)));
     if (typeSel.size && !l.length) return;          // a missing Pokémon has no card yet, so no card type: picked types show only his
     if ((show === 'mine' && !l.length) || (show === 'missing' && l.length)) return;
-    l.forEach(x => { const k = `${x.c.db}:${x.c.id}`; seen[k] = x.c; if (!seq.some(s => s.k === k)) seq.push({ k, slot: slots.length }); });
-    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs: `data-dex="${n}"`, cap: `#${n} ${name}` }) : dexMiss(n, name));
+    l.concat(a).forEach(x => { const k = `${x.c.db}:${x.c.id}`; seen[k] = x.c; if (!seq.some(s => s.k === k)) seq.push({ k, slot: slots.length }); });
+    const inDecks = a.reduce((s, x) => s + x.mine.length, 0), attrs = `data-dex="${n}"`, cap = `#${n} ${name}`;
+    // His only cards of it are in decks: the pocket stays empty for the binder, showing his deck card faded.
+    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs, cap, inDecks }) : a.length ? pocket(a[0].c, [], '', { attrs, cap, away: true }) : dexMiss(n, name));
   });
   app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${Object.keys(by).length} of ${DEX.length}`, ctrl: controls({}, null, true, waiting.length > 0) });
 }
 // A Pokédex pocket clicked: one card opens the card window, several are listed first; a missing one searches
 // for that Pokémon so a card can be added (the iPad, without search, shows its big artwork).
 function openDex(n) {
-  const l = dexCards()[n] || [], name = DEX[n - 1];
+  const name = DEX[n - 1], l = dexCards()[n] || dexCards(true)[n] || [];   // his binder cards of it, else the ones in decks
   if (l.length === 1) return openCard(l[0].c.db, l[0].c.id);
   if (!l.length && !window.VIEWER) return runSearch(name);
   const setOf = c => (col.albums.find(a => a.db === c.db && a.id === c.set) || {}).name || (info[`${c.db}:${c.id}`] || {}).setName || '';
@@ -230,6 +289,142 @@ function openDex(n) {
   modal.classList.add('on');
 }
 
+// ---------- decks: his playing decks, on their own screen ("Decks" in the header) ----------
+// A deck holds his copies (copy.deck), basic Energy as a count per type, and cards still to get (want, "need 2").
+let deckAdd = null;                                 // a deck's id while "＋ Add cards" searches for cards to put in it
+const deckById = id => col.decks.find(d => d.id === id);
+const wantOf = (d, db, id) => (d.want.find(w => w.db === db && w.id === id) || {}).qty || 0;
+const deckCopies = d => col.copies.filter(c => c.deck === d.id);
+const energyOf = d => Object.values(d.energy).reduce((s, n) => s + n, 0);
+const wantCount = d => d.want.reduce((s, w) => s + w.qty, 0);
+const deckHave = d => deckCopies(d).length + energyOf(d);
+const ENERGY = ['Grass', 'Fire', 'Water', 'Lightning', 'Psychic', 'Fighting', 'Darkness', 'Metal', 'Fairy'];   // basic Energy types
+// Card details not known yet (cat, Pokédex number; stage for a deck's checks) are fetched once, then the screen is drawn again.
+const asked = new Set();
+function lookUp(cards, stage) {
+  const t = tick, keys = [...new Set(cards.map(c => `${c.db}:${c.id}`))].filter(k => {
+    const x = info[k]; return !asked.has(k + stage) && (!x || (stage && x.cat === 'Pokemon' && !('stage' in x)));
+  });
+  if (!keys.length) return false;
+  keys.forEach(k => asked.add(k + stage));
+  const dbs = [...new Set(keys.map(k => k.slice(0, 2)))];
+  Promise.all(dbs.map(async db => {
+    const ids = keys.filter(k => k.startsWith(db + ':')).map(k => k.slice(3));
+    let got = {}; try { got = await api.cards(db, ids, undefined, stage); } catch { /* offline */ }
+    ids.forEach(id => { info[`${db}:${id}`] = got[id] || info[`${db}:${id}`] || {}; });
+  })).then(() => { if (t === tick) render(); });
+  return true;
+}
+const catOf = c => (info[`${c.db}:${c.id}`] || {}).cat;
+// A copy goes into a deck: one less of that card still to get for it.
+function putInDeck(copy, deckId) {
+  copy.deck = deckId;
+  const d = deckById(deckId), w = d && d.want.find(x => x.db === copy.db && x.id === copy.id);
+  if (w) { w.qty--; if (!w.qty) d.want.splice(d.want.indexOf(w), 1); }
+}
+function addWant(d, card, n = 1) {
+  const w = d.want.find(x => x.db === card.db && x.id === card.id);
+  if (w) w.qty += n;
+  else d.want.push({ db: card.db, id: card.id, n: card.n, name: card.name, img: card.img || null, dex: dexOf(card), rarity: card.rarity || (info[`${card.db}:${card.id}`] || {}).rarity || null, qty: n });
+  if (w && w.qty <= 0) d.want.splice(d.want.indexOf(w), 1);
+}
+const deckChanged = () => { save(); delete view.shop; render(); if (modal.classList.contains('on') && cur) drawCard(); };
+function moveCopy(i, to) {
+  const c = col.copies[i]; if (!c) return;
+  if (to) putInDeck(c, to); else delete c.deck;
+  deckChanged();
+}
+// A deck's face in the side column: its ex Pokémon, else its rarest one (Pokédex number), on its first Energy type's colour.
+function deckStar(d) {
+  const cards = deckCopies(d).concat(d.want), exs = cards.filter(c => / ex$/i.test(c.name));
+  const pool = exs.length ? exs : cards.slice().sort((a, b) => rarityRank(b.rarity) - rarityRank(a.rarity));
+  return pool.map(c => dexOf(c)[0]).find(Boolean);
+}
+const deckColor = d => (TYPE_ICON[Object.keys(d.energy)[0]] || [0, '#3b7bff'])[1];
+// One deck: Pokémon, Trainers, Energy, with the checks for playing (60 cards, at most 4 of a name, a Basic Pokémon).
+function renderDeck() {
+  const d = deckById(view.id); if (!d) return go({ name: 'mine' });
+  ++tick;
+  const ro = !!window.VIEWER, mine = deckCopies(d), busy = lookUp(mine.concat(d.want), true), groups = {};
+  mine.forEach(c => { const k = `${c.db}:${c.id}`; (groups[k] = groups[k] || { c, mine: [], need: 0 }).mine.push(c); });
+  d.want.forEach(w => { const k = `${w.db}:${w.id}`; (groups[k] = groups[k] || { c: w, mine: [], need: 0 }).need = w.qty; });
+  const all = Object.values(groups), byName = (a, b) => a.c.name.localeCompare(b.c.name);
+  const pk = all.filter(g => !['Trainer', 'Energy'].includes(catOf(g.c))).sort((a, b) => (dexOf(a.c)[0] || 1e4) - (dexOf(b.c)[0] || 1e4) || byName(a, b));
+  const tr = all.filter(g => catOf(g.c) === 'Trainer').sort(byName), en = all.filter(g => catOf(g.c) === 'Energy').sort(byName);
+  seq = pk.concat(tr, en).map(g => ({ k: `${g.c.db}:${g.c.id}` }));
+  const have = deckHave(d), want = wantCount(d), names = {};
+  all.forEach(g => { if (!(catOf(g.c) === 'Energy' && /^basic /i.test(g.c.name))) names[g.c.name] = (names[g.c.name] || 0) + g.mine.length + g.need; });
+  const over = Object.entries(names).filter(([, n]) => n > 4);
+  const basic = all.some(g => (info[`${g.c.db}:${g.c.id}`] || {}).stage === 'Basic');
+  const chk = (ok, text) => `<span class="chk ${ok ? '' : 'no'}">${ok ? '✓' : '✗'} ${text}</span>`;
+  const checks = chk(have === 60, have === 60 ? '60 cards' : `${have} of 60 cards`)
+    + (want ? `<span class="chk info">${want} to get</span>` + (have + want !== 60 ? chk(false, `with them: ${have + want} of 60`) : '') : '')
+    + chk(!over.length, over.length ? over.map(([n, k]) => `${k} × ${esc(n)}`).join(', ') + ' (max 4)' : 'max 4 of each')
+    + (basic || busy ? (basic ? chk(true, 'has a Basic Pokémon') : '') : chk(false, 'no Basic Pokémon'));
+  const count = l => { const h = l.reduce((s, g) => s + g.mine.length, 0), n = l.reduce((s, g) => s + g.need, 0); return n ? `${h} of ${h + n}${h ? '' : ' · all to get'}` : `${h}`; };
+  const grid = l => `<div class="grid">${l.map(g => pocket(g.c, g.mine, g.c.n, { cap: g.c.name, need: g.need })).join('')}</div>`;
+  const sec = (title, l) => `<div class="sec"><h2>${title}<small>${count(l)}</small></h2>${l.length ? grid(l) : `<p class="hint">None yet.${ro ? '' : ' “＋ Add cards” finds them.'}</p>`}</div>`;
+  const tile = ([t, n]) => `<div class="etile"><span class="ic" style="--t:${TYPE_ICON[t][1]}">${typeSvg(t, 22)}</span>${t}${ro ? `<b>${n}</b>`
+    : `<button class="pm" data-en="${t}" data-n="-1" title="One less">−</button><b>${n}</b><button class="pm" data-en="${t}" data-n="1" title="One more">＋</button>`}</div>`;
+  const addType = ro ? '' : view.pickEnergy
+    ? `<div class="etypes">${ENERGY.filter(t => !(t in d.energy)).map(t => `<button data-en="${t}" data-n="1" style="--t:${TYPE_ICON[t][1]}" title="${t} Energy">${typeSvg(t, 22)}</button>`).join('')}</div>`
+    : '<button class="etile add" data-entype="1">＋ another type</button>';
+  const nEn = energyOf(d) + en.reduce((s, g) => s + g.mine.length + g.need, 0);
+  app.innerHTML = `<div class="wrap">${rail(`deck:${d.id}`)}<div class="deckv"><div class="top"><h1>${esc(d.name)}</h1><span class="cnt">${have} / 60</span>
+      <div class="checks">${checks}</div><span class="grow"></span>${busy ? '<span class="busy">Looking up cards…</span>' : ''}
+      ${ro ? '' : `<button class="back y" data-deckadd="${esc(d.id)}">＋ Add cards</button>${want ? `<button class="back" data-deckshop="${esc(d.id)}">🛒 Shopping list</button>` : ''}<button class="back" data-deckedit="${esc(d.id)}">✏️ Rename</button>`}</div>
+    ${sec('Pokémon', pk)}${sec('Trainers', tr)}
+    <div class="sec"><h2>Energy<small>${nEn}</small></h2>${en.length ? grid(en) : ''}<div class="en">${Object.entries(d.energy).map(tile).join('')}${addType}</div></div></div></div>`;
+}
+function setEnergy(t, n) {
+  const d = deckById(view.id); if (!d) return;
+  d.energy[t] = (d.energy[t] || 0) + n;
+  if (d.energy[t] <= 0) delete d.energy[t];
+  view.pickEnergy = false; save(); render();
+}
+// "🎴＋" under a search result while adding cards to a deck: a spare copy from the binder goes in; his only
+// binder copy only if the parent says so (it leaves a gap); a card he doesn't have goes on the deck's list to get.
+function addToDeck(db, id) {
+  const d = deckById(deckAdd), card = seen[`${db}:${id}`]; if (!d || !card) return;
+  const binder = binderOf(db, id), done = text => { modal.classList.remove('on'); deckChanged(); toast(text); };
+  if (binder.length > 1) { putInDeck(binder[binder.length - 1], d.id); return done(`🎴 ${card.name}: a spare copy went into ${d.name}`); }
+  if (binder.length === 1) {
+    deckPick = { db, id, done };
+    modal.innerHTML = `<div class="win form"><button class="close" data-close="1">✕</button><div style="flex:1"><h3>${esc(card.name)}</h3>
+      <p class="hint">His only one is in the binder: taking it leaves a gap there.</p>
+      <button class="go" data-dtake="1">Take it from the binder</button><button class="go alt" data-dwant="1">Put it on the list to get</button></div></div>`;
+    return modal.classList.add('on');
+  }
+  addWant(d, card); done(`🎴 ${card.name} is on ${d.name}’s list to get`);
+}
+let deckPick = null;
+function deckTake(take) {
+  const d = deckById(deckAdd), { db, id, done } = deckPick, card = seen[`${db}:${id}`];
+  if (take) { putInDeck(binderOf(db, id)[0], d.id); done(`🎴 ${card.name} went from the binder into ${d.name}`); }
+  else { addWant(d, card); done(`🎴 ${card.name} is on ${d.name}’s list to get`); }
+}
+// New deck, or renaming / deleting one (its cards go back to the binder).
+function deckForm(d) {
+  modal.innerHTML = `<div class="win form"><button class="close" data-close="1">✕</button><div style="flex:1"><h3>${d ? 'Rename the deck' : 'New deck'}</h3>
+    <input id="deckName" value="${d ? esc(d.name) : ''}" placeholder="e.g. Venusaur ex deck" autocomplete="off">
+    <button class="go" data-decksave="${d ? esc(d.id) : ''}">${d ? 'Save' : 'Create'}</button>
+    ${d ? `<p class="hint">Deleting the deck puts its cards back in the binder.</p><button class="go danger" data-deckdel="${esc(d.id)}">Delete this deck</button>` : ''}</div></div>`;
+  modal.classList.add('on'); $('#deckName').focus();
+}
+function deckSave(id) {
+  const name = $('#deckName').value.trim(); if (!name) return;
+  if (id) deckById(id).name = name;
+  else { id = 'd' + Date.now().toString(36); col.decks.push({ id, name, energy: {}, want: [] }); }
+  save(); modal.classList.remove('on'); go({ name: 'deck', id });
+}
+function deckDelete(id) {
+  const d = deckById(id);
+  if (!d || !confirm(`Delete “${d.name}”? Its ${deckCopies(d).length} cards go back to the binder.`)) return;
+  deckCopies(d).forEach(c => { delete c.deck; });
+  col.decks.splice(col.decks.indexOf(d), 1);
+  save(); modal.classList.remove('on'); go({ name: 'mine' });
+}
+
 const fail = () => { app.innerHTML = `<p class="hint">Couldn't reach the card database. Check the internet connection and try again.</p>`; };
 
 // ---------- search ----------
@@ -237,6 +432,7 @@ let searchTimer;
 $('#q').addEventListener('input', ev => {
   clearTimeout(searchTimer); const q = ev.target.value.trim();
   // Too short to search: back to the binder, but keep what is typed (go() empties the box), so typing over a selection works.
+  if (q.length < 2 && deckAdd && view.name === 'search') { view = { name: 'search', q: '', results: [], sets: [] }; render(); return; }   // still adding to the deck
   if (q.length < 2) { if (view.name === 'search') { const typed = ev.target.value; go({ name: 'shelf' }); ev.target.value = typed; } return; }
   searchTimer = setTimeout(() => runSearch(q), 350);
 });
@@ -284,7 +480,8 @@ async function loadResultPrices() {
 let searchSort = 'new';
 // All / ⭐ Mine / 👻 Missing in the search: back to All with each new search, so a search never opens empty.
 let searchShow = 'all';
-const ownsResult = c => copiesOf(c.db, c.id).length > 0;
+const ownsResult = c => binderOf(c.db, c.id).length > 0;          // in his binder (deck copies don't count)
+const onlyInDeck = c => !ownsResult(c) && deckOf(c.db, c.id).length > 0;
 const SHOW_RESULT = { all: () => true, mine: ownsResult, miss: c => !ownsResult(c) };
 const priceOfResult = c => { const p = prices[`${c.db}:${c.id}`]; return p ? p.p ?? p.ph ?? null : null; };
 const SORT_BY = {
@@ -300,13 +497,17 @@ function renderSearch() {
   const sort = opts[searchSort] ? searchSort : Object.keys(opts)[0];
   const showBtns = `<div class="chips">${[['all', 'All'], ['mine', '⭐ Mine'], ['miss', '👻 Missing']].map(([k, l]) => `<button class="chip ${searchShow === k ? 'on' : ''}" data-sshow="${k}">${l}</button>`).join('')}<span class="sep"></span></div>`;
   const sortSel = r?.length ? `${showBtns}<select id="sortBy">${Object.entries(opts).map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '';
-  const yours = r?.length ? ` · ${r.filter(ownsResult).length} yours` : '';
+  const decked = r ? r.filter(onlyInDeck).length : 0;
+  const yours = r?.length ? ` · ${r.filter(ownsResult).length} yours${decked ? ` · ${decked} in a deck` : ''}` : '';
   const shown = r && [...r].filter(SHOW_RESULT[searchShow]).sort(SORT_BY[sort]);
   seq = (shown || []).map(c => ({ k: `${c.db}:${c.id}` }));
   const none = r?.length && !shown.length ? `<p class="hint">${searchShow === 'mine' ? 'None of these are yours yet.' : 'You have all of these!'}</p>` : '';
+  const dk = deckAdd && deckById(deckAdd);         // "＋ Add cards" from a deck: a bar says where the 🎴＋ buttons put them
+  const addBar = dk ? `<div class="addbar"><span>🎴 Adding cards to <b>${esc(dk.name)}</b>: search by name, then 🎴＋ under a card.</span><span class="grow"></span><button class="back" data-deck="${esc(dk.id)}">✓ Done</button></div>` : '';
+  if (dk && !view.q && !inSet) { app.innerHTML = addBar + '<p class="hint">Type a card’s name in the search box at the top.</p>'; return; }
   if (inSet) {
     const key = `${esc(inSet.db)}:${esc(inSet.id)}`;
-    app.innerHTML = `<div class="top">${view.q ? `<button class="back" data-find="${esc(view.q)}">← “${esc(view.q)}”</button>` : '<button class="back" data-go="shelf">← Albums</button>'}
+    app.innerHTML = addBar + `<div class="top">${view.q ? `<button class="back" data-find="${esc(view.q)}">← “${esc(view.q)}”</button>` : '<button class="back" data-go="shelf">← Albums</button>'}
       <h1>${esc(inSet.name || '…')}</h1><span class="cnt">${r ? r.length + ' cards' + yours : 'Loading…'}</span><span class="grow"></span>${sortSel}
       ${window.VIEWER ? '' : `<button class="back" data-pack="${key}">📦 Add by number</button><button class="back" data-album="${key}">Open binder</button>`}</div>
       <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none : ''}</div></div>`;
@@ -314,19 +515,19 @@ function renderSearch() {
   }
   const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.official || s.total} cards</small></span></button>`;
   const count = r ? [sets.length && `${sets.length} set${sets.length > 1 ? 's' : ''}`, `${r.length} cards`].filter(Boolean).join(' · ') + yours : 'Searching…';
-  app.innerHTML = `<div class="top"><button class="back" data-go="shelf">← Albums</button><h1>“${esc(view.q)}”</h1><span class="cnt">${count}</span><span class="grow"></span>${sortSel}</div>
+  app.innerHTML = addBar + `<div class="top"><button class="back" data-go="shelf">← Albums</button><h1>“${esc(view.q)}”</h1><span class="cnt">${count}</span><span class="grow"></span>${sortSel}</div>
     ${sets.length ? `<div class="setlist">${sets.map(setBtn).join('')}</div>` : ''}
     ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : ''}</div></div>`}`;
 }
 // One search result: the card, its price (normal · ✨ holo) and the quick-add buttons.
 // The iPad: small pictures (an old iPad, up to 200 results) and no price or add buttons.
-const resultCard = (c, cap) => `<div class="res ${ownsResult(c) ? 'owned' : ''}">${pocket(c, copiesOf(c.db, c.id), c.n, { plain: true, own: true, q: window.VIEWER ? 'low' : 'high', cap })}
+const resultCard = (c, cap) => `<div class="res ${ownsResult(c) ? 'owned' : onlyInDeck(c) ? 'decked' : ''}">${pocket(c, copiesOf(c.db, c.id), c.n, { plain: true, own: ownsResult(c), away: onlyInDeck(c), q: window.VIEWER ? 'low' : 'high', cap })}
   ${window.VIEWER ? '</div>' : `<div class="qa"><span class="pr" data-pr="${esc(c.db)}:${esc(c.id)}">${priceTag(c)}</span>
-    <button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="normal" title="Add a copy">＋</button><button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="reverse" title="Add a holo copy">✨</button></div></div>`}`;
+    ${deckAdd ? `<button class="dq" data-dq="${esc(c.db)}:${esc(c.id)}" title="Add to ${esc(deckById(deckAdd)?.name)}">🎴＋</button>` : `<button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="normal" title="Add a copy">＋</button><button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="reverse" title="Add a holo copy">✨</button>`}</div></div>`}`;
 
 // ---------- the card window ----------
 let cur = null;
-const pick = { lang: { en: 'en', ja: 'ja' }, ver: 'normal' };
+const pick = { lang: { en: 'en', ja: 'ja' }, ver: 'normal', dest: '' };   // dest: '' the binder, or a deck's id
 // The ‹ › arrows (and arrow keys, and a swipe on the iPad) step through the cards of the screen behind the window:
 // the album, My cards, the Pokédex (his cards only) or the search results, in the order shown. slot: the card's
 // pocket in the binder, so the binder behind turns to the page of the card shown.
@@ -353,7 +554,11 @@ modal.addEventListener('touchend', ev => {
 }, { passive: true });
 async function openCard(db, id) {
   const brief = seen[`${db}:${id}`]; if (!brief) return;
-  cur = { db, card: { ...brief, db }, detail: null }; pick.ver = 'normal'; drawCard();
+  cur = { db, card: { ...brief, db }, detail: null }; pick.ver = 'normal';
+  // A new copy goes to the deck open behind the window, else to a deck that wants it once the binder has one, else the binder.
+  const wants = col.decks.find(d => wantOf(d, db, id));
+  pick.dest = view.name === 'deck' ? view.id : wants && binderOf(db, id).length ? wants.id : '';
+  drawCard();
   // Details with the price, which is fetched again when older than a day (offline: the last one known).
   try { cur.detail = prices[`${db}:${id}`] = await api.card(db, id, DAY); } catch { /* offline: the window still works for removing copies */ }
   if (cur && cur.card.id === id) drawCard();
@@ -385,6 +590,13 @@ function drawCard() {
   const vers = [['normal', 'Normal'], ...(!detail || detail.rev ? [['reverse', '✨ Shiny (reverse holo)']] : [])];
   if (!vers.some(v => v[0] === pick.ver)) pick.ver = 'normal';
   const setName = detail?.setName || card.setName || '';
+  // Decks: each copy is in the binder or one deck; decks that still want this card; where a new copy goes.
+  const decks = col.decks, wanting = decks.filter(d => wantOf(d, db, card.id));
+  const where = (c, i) => `<div class="where"><button class="${c.deck ? '' : 'on'}" data-mv="${i}" data-to="">📖 Binder</button><select class="mv ${c.deck ? 'on' : ''}" data-i="${i}">
+    <option value="" disabled ${c.deck ? '' : 'selected'}>🎴 In a deck…</option>${decks.map(d => `<option value="${esc(d.id)}" ${c.deck === d.id ? 'selected' : ''}>🎴 ${esc(d.name)}${wantOf(d, db, card.id) ? ` (needs ${wantOf(d, db, card.id)})` : ''}</option>`).join('')}</select></div>`;
+  const here = view.name === 'deck' && deckById(view.id);
+  const dests = [null, ...decks.filter(d => d === here || wanting.includes(d))];
+  const destDeck = deckById(pick.dest);
   if (window.VIEWER) {                             // iPad: just the big picture
     modal.innerHTML = `${cardNav()}<div class="win only"><button class="close" data-close="1">✕</button><div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div></div>`;
     return modal.classList.add('on');
@@ -394,26 +606,30 @@ function drawCard() {
     <div style="flex:1"><h3>${esc(card.name)}</h3>
       <div class="meta">${esc(setName)}${setName ? ' · ' : ''}No. ${esc(card.n)}${detail?.rarity ? ' · ' + esc(detail.rarity) : ''}</div>
       <div class="price">${priceTag({ db, id: card.id })}</div>
-      ${mine.length ? `<div class="q">In the binder (${mine.length})</div>` + mine.map(({ c, i }) => `<div class="copy">${FLAG[c.lang] || c.lang} ${c.ver === 'normal' ? 'Normal' : '✨ Shiny'}<span class="sp"></span><button data-rm="${i}">remove</button></div>`).join('') : ''}
+      ${mine.length ? `<div class="q">${decks.length ? 'Where are they?' : 'In the binder'} (${mine.length})</div>` + mine.map(({ c, i }) => `<div class="copy">${FLAG[c.lang] || c.lang} ${c.ver === 'normal' ? 'Normal' : '✨ Shiny'}<span class="sp"></span>${decks.length ? where(c, i) : ''}<button data-rm="${i}">remove</button></div>`).join('') : ''}
+      ${wanting.map(d => `<div class="copy want">🎴 ${esc(d.name)} still needs ${wantOf(d, db, card.id)}<span class="sp"></span><button class="pm" data-wq="${esc(d.id)}" data-n="-1" title="One less">−</button><button class="pm" data-wq="${esc(d.id)}" data-n="1" title="One more">＋</button></div>`).join('')}
       <div class="q">${mine.length ? 'Got another one?' : 'Which one do you have?'}</div>
       <div class="pick">${LANGS[db].map(l => `<button class="${l === pick.lang[db] ? 'on' : ''}" data-lang="${l}">${FLAG[l]}</button>`).join('')}</div>
       <div class="pick v" style="margin-top:6px">${vers.map(([v, l]) => `<button class="${v === pick.ver ? 'on' : ''}" data-ver="${v}">${l}</button>`).join('')}</div>
-      <button class="go" data-stick="1">${mine.length ? '＋ Add another copy' : '⭐ Put it in the binder'}</button>
+      ${dests.length > 1 ? `<div class="pick v" style="margin-top:6px">${dests.map(d => `<button class="${(d ? d.id : '') === pick.dest ? 'on' : ''} ${d ? 'dk' : ''}" data-dest="${d ? esc(d.id) : ''}">${d ? '🎴 ' + esc(d.name) : '📖 Binder'}</button>`).join('')}</div>` : ''}
+      <button class="go" data-stick="1">${destDeck ? `🎴 Put it in ${esc(destDeck.name)}` : mine.some(x => !x.c.deck) ? '＋ Add another copy' : '⭐ Put it in the binder'}</button>
     </div></div>`;
   modal.classList.add('on');
 }
 // Adds one physical card to the collection (and its set to the shelf if it isn't there yet).
-async function addCopy(db, id, lang, ver, detail, later) {   // later: the caller saves once at the end
+async function addCopy(db, id, lang, ver, detail, later, deck) {   // later: the caller saves once at the end; deck: a deck's id
   const d = detail || await api.card(db, id), set = await getSet(db, d.set);
   const idx = set.cards.findIndex(c => c.id === id);
   if (!col.albums.some(a => a.db === db && a.id === set.id)) col.albums.push({ db, id: set.id, name: set.name, logo: set.logo, official: set.official });
-  col.copies.push({ db, id, set: set.id, n: d.n, name: d.name, img: d.img, dex: d.dex, rarity: d.rarity, main: idx > -1 && idx < set.official, lang, ver, at: Date.now() });
+  const copy = { db, id, set: set.id, n: d.n, name: d.name, img: d.img, dex: d.dex, rarity: d.rarity, main: idx > -1 && idx < set.official, lang, ver, at: Date.now() };
+  col.copies.push(copy);
+  if (deck) putInDeck(copy, deck);
   if (!later) await save();
   return d;
 }
 const noNet = () => alert("Couldn't reach the card database, so the card was not added. Check the internet connection.");
 async function stick() {
-  try { await addCopy(cur.db, cur.card.id, pick.lang[cur.db], pick.ver, cur.detail); } catch { return noNet(); }
+  try { await addCopy(cur.db, cur.card.id, pick.lang[cur.db], pick.ver, cur.detail, false, deckById(pick.dest) ? pick.dest : null); } catch { return noNet(); }
   delete view.shop; await render(); drawCard();   // the shopping list is worked out again without that card
 }
 // The "+ Add" / "+ ✨ Holo" buttons under a search result: an English copy, without opening the card window.
@@ -554,11 +770,19 @@ async function renderParent() {
   }
   if (view.tab === 'shop' && col.albums.length) {
     view.album = view.album || `${col.albums[0].db}:${col.albums[0].id}`;
-    if (view.shop?.key !== view.album) {
+    if (view.shop?.key !== view.album && view.album.startsWith('deck:')) {     // a deck's cards still to get (×N each)
+      const d = deckById(view.album.slice(5));
+      view.shop = { key: view.album, rows: null, deck: d ? d.name : '?' }; drawParent();
+      const want = d ? d.want : [];
+      try { for (const db of ['en', 'ja']) { const ids = want.filter(w => w.db === db).map(w => w.id); if (ids.length) await loadPrices(db, ids); } } catch { /* offline: no prices */ }
+      if (t !== tick) return;
+      const pr = w => prices[`${w.db}:${w.id}`] || {};
+      view.shop.rows = want.map(w => ({ ...w, p: pr(w).p != null ? pr(w).p * w.qty : null, ph: pr(w).rev && pr(w).ph != null ? pr(w).ph * w.qty : null, rarity: pr(w).rarity || w.rarity }));
+    } else if (view.shop?.key !== view.album) {
       const [db, id] = [view.album.slice(0, 2), view.album.slice(3)];
       view.shop = { key: view.album, rows: null }; drawParent();
       try {
-        const set = await getSet(db, id), miss = set.cards.slice(0, set.official).filter(c => !copiesOf(db, c.id).length);
+        const set = await getSet(db, id), miss = set.cards.slice(0, set.official).filter(c => !binderOf(db, c.id).length);   // a card only in a deck is missing from the binder
         await loadPrices(db, miss.map(c => c.id));
         if (t !== tick) return;
         view.shop.rows = miss.map(c => ({ ...c, db, p: prices[`${db}:${c.id}`]?.p ?? null, ph: prices[`${db}:${c.id}`]?.rev ? prices[`${db}:${c.id}`].ph : null, rarity: prices[`${db}:${c.id}`]?.rarity })).sort((a, b) => (a.p ?? 1e9) - (b.p ?? 1e9));
@@ -627,18 +851,20 @@ function drawParent(loading) {
     else {
       const sum = a => a.reduce((x, c) => x + (c.p || 0), 0), cheap = s.rows.filter(c => c.p != null && c.p < .5), mid = s.rows.filter(c => c.p >= .5 && c.p < 3), dear = s.rows.filter(c => c.p >= 3);
       let run = 0;
-      body = `<div class="callout"><b>${s.rows.length} of ${s.official} still missing</b> · ${eur(sum(s.rows))} for all of them.<br>
+      const head = s.deck ? `${s.rows.reduce((x, c) => x + c.qty, 0)} cards to get for ${esc(s.deck)}` : `${s.rows.length} of ${s.official} still missing`;
+      body = s.deck && !s.rows.length ? `<div class="empty">${esc(s.deck)} has every card it needs.</div>` : `<div class="callout"><b>${head}</b> · ${eur(sum(s.rows))} for all of them.<br>
         ${cheap.length} cards under €0.50 each: <b>${eur(sum(cheap))}</b> · ${mid.length} cards from €0.50 to €3: <b>${eur(sum(mid))}</b> · ${dear.length} cards over €3: <b>${eur(sum(dear))}</b><br>
         <span class="muted">Cardmarket trend prices, without postage; totals and order use the normal version. Sorted by price (cheapest first), the running total shows how far a budget goes.</span></div>
         ${s.rows.some(c => pmatch(c.name)) ? '' : noMatch()}<table>${priceHead('shop', '<th class="r">Running total</th>')}
-        ${sortPriceRows('shop', s.rows.filter(c => pmatch(c.name))).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.n)}</td><td>${esc(c.rarity || '')}</td><td class="r">${eur(c.p)}</td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
+        ${sortPriceRows('shop', s.rows.filter(c => pmatch(c.name))).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b>${c.qty > 1 ? ` ×${c.qty}` : ''}</td><td>${esc(c.n)}</td><td>${esc(c.rarity || '')}</td><td class="r">${eur(c.p)}</td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
     }
   }
   app.innerHTML = `<div class="parentv"><h2>Collection overview <span>${loading ? 'Updating prices…' : 'Cardmarket trend prices, refreshed daily'}</span><button data-export="1">Export to spreadsheet</button></h2>
     <div class="tiles"><div class="tile"><b>${col.copies.length}</b><span>cards in total</span></div><div class="tile"><b>${new Set(col.copies.map(c => c.db + c.id)).size}</b><span>different cards</span></div>
       <div class="tile"><b>${loading ? '…' : eur(total)}</b><span>estimated value</span></div><div class="tile"><b>${loading || !top ? '…' : eur(top.each)}</b><span>most valuable${top && !loading ? ': ' + esc(top.c.name) + ' ' + (FLAG[top.c.lang] || '') : ''}</span></div></div>
     <div class="ptabs"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button>
-      ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum">${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : ''}
+      ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum">${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+        ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
       <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
   if (typing) { const f = $('#pfind'); f.focus(); f.setSelectionRange(at, at); }
 }
@@ -655,10 +881,12 @@ function render() {
   const n = view.name;
   $('#bKid').classList.toggle('on', n !== 'parent'); $('#bPar').classList.toggle('on', n === 'parent');
   document.body.className = n === 'parent' ? 'parent' : 'kid';
-  return n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent() : renderMine();
+  return n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent()
+    : n === 'deck' ? renderDeck() : renderMine();
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold]');
+  if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if (!t) { if (ev.target === modal) modal.classList.remove('on'); return; }
   const d = t.dataset;
   if (d.go) go({ name: d.go });
@@ -685,6 +913,8 @@ document.addEventListener('click', ev => {
   else if (d.psort) setPriceSort(d.psort);
   else if (d.sort) setSort(d.sort);
   else if ('type' in d) setType(d.type);
+  else if (d.typepop) { typeOpen = !typeOpen; render(); }
+  else if (d.fold) setFold(d.fold);
   else if (d.settings) openSettings();
   else if (d.bg) { localStorage.bg = d.bg; applyBg(); openSettings(); }
   else if (d.qa) quickAdd(d.qa.slice(0, 2), d.qa.slice(3), d.qv, t);
@@ -693,13 +923,29 @@ document.addEventListener('click', ev => {
   else if (d.pkv) { const x = packItems()[+d.pkv]; packEdit(x.i, x.n + (d.h ? 'h' : '')); }
   else if (d.pkx) packEdit(+d.pkx, null);
   else if (d.pkgo) addPack();
+  else if (d.deck) go({ name: 'deck', id: d.deck });
+  else if (d.newdeck) deckForm(null);
+  else if (d.deckedit) deckForm(deckById(d.deckedit));
+  else if ('decksave' in d) deckSave(d.decksave);
+  else if (d.deckdel) deckDelete(d.deckdel);
+  else if (d.deckadd) { deckAdd = d.deckadd; view = { name: 'search', q: '', results: [], sets: [] }; $('#q').value = ''; render(); $('#q').focus(); }
+  else if (d.deckshop) go({ name: 'parent', tab: 'shop', album: `deck:${d.deckshop}` });
+  else if (d.dq) addToDeck(d.dq.slice(0, 2), d.dq.slice(3));
+  else if (d.dtake || d.dwant) deckTake(!!d.dtake);
+  else if ('mv' in d) moveCopy(+d.mv, null);
+  else if (d.wq) { addWant(deckById(d.wq), cur.card, +d.n); deckChanged(); }
+  else if ('dest' in d) { pick.dest = d.dest; drawCard(); }
+  else if (d.en) setEnergy(d.en, +d.n);
+  else if (d.entype) { view.pickEnergy = true; render(); }
 });
 document.addEventListener('change', ev => {
   if (ev.target.id === 'shopAlbum') { view.album = ev.target.value; render(); }
-  if (ev.target.id === 'sortBy') { searchSort = ev.target.value; render(); }});
+  if (ev.target.id === 'sortBy') { searchSort = ev.target.value; render(); }
+  if (ev.target.classList.contains('mv')) moveCopy(+ev.target.dataset.i, ev.target.value); });
 document.addEventListener('input', ev => { if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); } });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') modal.classList.remove('on');
+  if (ev.key === 'Enter' && ev.target.id === 'deckName') return deckSave(modal.querySelector('[data-decksave]').dataset.decksave);
   if (modal.classList.contains('on') && modal.querySelector('.cnav') && ev.target.tagName !== 'INPUT' && ['ArrowRight', 'ArrowLeft'].includes(ev.key)) return stepCard(ev.key === 'ArrowRight' ? 1 : -1);
   if (modal.classList.contains('on') || ev.target.tagName === 'INPUT' || !['album', 'mine', 'dex'].includes(view.name)) return;
   if (ev.key === 'ArrowRight') { view.page++; render(); } else if (ev.key === 'ArrowLeft') { view.page--; render(); }
@@ -715,4 +961,4 @@ async function warmPictures() {
   api.warm([...new Set(urls)]);
 }
 
-api.load().then(c => { if (c) col = c; render(); setTimeout(warmPictures, 3000); });
+api.load().then(c => { if (c) col = c; col.decks = col.decks || []; render(); setTimeout(warmPictures, 3000); });
