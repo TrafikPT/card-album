@@ -571,17 +571,20 @@ async function renderParent() {
 
 function collectionRows() {
   const g = {};
-  col.copies.forEach(c => { const k = [c.db, c.id, c.lang, c.ver].join('|'); (g[k] = g[k] || { c, n: 0 }).n++; });
+  col.copies.forEach(c => { const k = [c.db, c.id, c.lang, c.ver].join('|'), r = g[k] = g[k] || { c, n: 0, at: 0 }; r.n++; r.at = Math.max(r.at, c.at || 0); });
   const album = c => col.albums.find(a => a.db === c.db && a.id === c.set)?.name || c.set;
-  return Object.values(g).map(({ c, n }) => ({ c, n, album: album(c), each: priceOf(c), tot: (priceOf(c) || 0) * n })).sort((a, b) => b.tot - a.tot);
+  return Object.values(g).map(({ c, n, at }) => ({ c, n, at: at || null, album: album(c), each: priceOf(c), tot: (priceOf(c) || 0) * n })).sort((a, b) => b.tot - a.tot);
 }
+// When a card was added (the newest copy of it), e.g. "5 Dec 14:32"; the year only when it isn't this year.
+const addedOn = t => !t ? '' : new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+  ...(new Date(t).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }).replace(',', '');
 const verName = v => v === 'normal' ? 'Normal' : '✨ Reverse holo';
 
 // Prices tables: click a header to sort by it, again to flip (d: 1 low to high / A–Z, -1 the other way).
 // One sort per tab, kept in localStorage. Columns: key, header, value, 'r' for number columns (right-aligned, high first).
 const PCOLS = {
   coll: [['name', 'Card', r => r.c.name], ['album', 'Album', r => r.album], ['no', 'No.', r => r.c.n], ['rarity', 'Rarity', r => r.c.rarity],
-    ['lang', 'Lang', r => r.c.lang], ['ver', 'Version', r => r.c.ver], ['copies', 'Copies', r => r.n, 'r'], ['each', 'Each', r => r.each, 'r'], ['tot', 'Total', r => r.tot, 'r']],
+    ['lang', 'Lang', r => r.c.lang], ['ver', 'Version', r => r.c.ver], ['at', 'Added', r => r.at, 'r'], ['copies', 'Copies', r => r.n, 'r'], ['each', 'Each', r => r.each, 'r'], ['tot', 'Total', r => r.tot, 'r']],
   shop: [['name', 'Card', c => c.name], ['no', 'No.', c => c.n], ['rarity', 'Rarity', c => c.rarity], ['p', 'Price', c => c.p, 'r'], ['ph', '✨ Holo', c => c.ph, 'r']],
 };
 let psort = { coll: { k: 'tot', d: -1 }, shop: { k: 'p', d: 1 } };
@@ -616,7 +619,7 @@ function drawParent(loading) {
   else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') body = `<table>${priceHead('coll')}
     ${sortPriceRows('coll', rows.filter(r => pmatch(r.c.name))).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td>${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${esc(r.c.rarity || '')}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${verName(r.c.ver)}</td>
-      <td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
+      <td class="r muted">${addedOn(r.at)}</td><td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
   else {
     const s = view.shop;
     if (!s?.rows) body = `<div class="empty">Getting prices for the missing cards…</div>`;
@@ -642,8 +645,8 @@ function drawParent(loading) {
 
 async function exportCsv() {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = [['Card', 'Album', 'No.', 'Rarity', 'Language', 'Version', 'Copies', 'Price each (EUR)', 'Total (EUR)'].map(q).join(',')];
-  collectionRows().forEach(r => lines.push([r.c.name, r.album, r.c.n, r.c.rarity, r.c.lang, r.c.ver, r.n, r.each ?? '', r.tot.toFixed(2)].map(q).join(',')));
+  const lines = [['Card', 'Album', 'No.', 'Rarity', 'Language', 'Version', 'Added', 'Copies', 'Price each (EUR)', 'Total (EUR)'].map(q).join(',')];
+  collectionRows().forEach(r => lines.push([r.c.name, r.album, r.c.n, r.c.rarity, r.c.lang, r.c.ver, addedOn(r.at), r.n, r.each ?? '', r.tot.toFixed(2)].map(q).join(',')));
   await api.exportCsv(lines.join('\n'));
 }
 
