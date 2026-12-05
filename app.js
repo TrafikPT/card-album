@@ -109,7 +109,8 @@ function binderHtml({ title, slots, tabKey, count, ctrl = '', logo, have, total 
   const pg = k => `<div class="pg">${slots.slice((view.page * 2 + k) * per, (view.page * 2 + k + 1) * per).join('')}</div>`;
   const prev = `<button data-pg="-1" ${view.page === 0 ? 'disabled' : ''} title="Previous pages">${ICON.l}</button>`, next = `<button data-pg="1" ${view.page >= spreads - 1 ? 'disabled' : ''} title="Next pages">${ICON.r}</button>`;
   const bar = total ? `<span class="bar"><i style="width:${Math.max(2, Math.min(100, have / total * 100))}%"></i></span>` : '';
-  const anim = turn > 0 ? 'turn-next' : turn < 0 ? 'turn-prev' : ''; turn = 0;
+  // Slide only when the pages really changed (→ on the last pages, ← on the first ones: nothing moves).
+  const moved = view.page !== view.shown, anim = !moved ? '' : turn > 0 ? 'turn-next' : turn < 0 ? 'turn-prev' : ''; turn = 0; view.shown = view.page;
   return `<div class="wrap" style="--cols:${cols}">
     ${rail(tabKey)}
     <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<div class="tt"><h1>${esc(title)}</h1><div class="prog">${bar}<span>${count}</span></div></div>
