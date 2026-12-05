@@ -1111,7 +1111,11 @@ function giveBody() {
   give.pick.forEach(p => { if (!all.includes(p)) give.pick.delete(p); });
   const sum = a => a.reduce((x, p) => x + (p.paid || 0), 0), at = p => all.indexOf(p);
   // A click on the card opens the card window (with "Give it to him"); the box in its top-left corner picks it for "Give N picked".
-  const thumb = p => { seen[`${p.db}:${p.id}`] = { db: p.db, id: p.id, n: p.n, name: p.name, img: p.img, set: p.set, setName: p.setName };
+  // The card window's ‹ › (and arrow keys) step through the cards as shown here, order by order.
+  seq = [];
+  const reg = p => { const k = `${p.db}:${p.id}`; seen[k] = { db: p.db, id: p.id, n: p.n, name: p.name, img: p.img, set: p.set, setName: p.setName };
+    if (!seq.some(s => s.k === k)) seq.push({ k }); };   // also the cards behind "+ N more"
+  const thumb = p => {
     return `<div class="gth ${give.pick.has(p) ? 'on' : ''}"><button class="op" data-card="${esc(p.db)}:${esc(p.id)}">${pic(p)}${binderOf(p.db, p.id).length ? '<span class="has">has it</span>' : ''}
     <b>${esc(p.name)}</b><small>${esc(p.setName || p.set)} · ${esc(p.n)} · <em>${eur(p.paid)}</em></small></button><button class="ck" data-gpick="${at(p)}" title="Pick it to give">${give.pick.has(p) ? '✓' : ''}</button></div>`; };
   const unsure = rows.filter(p => p.sure === false && p.alt), lookAll = give.open.has('look') || unsure.length <= 8;
@@ -1122,6 +1126,7 @@ function giveBody() {
   const groups = [...new Set(all.map(p => p.order))].map(o => {
     const l = rows.filter(p => p.order === o).sort(bySetNum), here = arrived.includes(o), full = give.open.has(o) || l.length <= GIVE_PEEK + 2;
     if (!l.length) return '';
+    l.forEach(reg);
     return `<div class="gord"><h3>Order …${esc(o)} <small>${l.length} cards · ${eur(sum(l))}</small><button class="st ${here ? 'here' : ''}" data-garr="${esc(o)}" title="Click to change">${here ? '📦 Arrived' : '🚚 On the way'}</button>
       <span class="act"><button data-gall="${esc(o)}">${l.every(p => give.pick.has(p)) ? 'Unpick all' : 'Pick all'}</button><button class="g" data-ggive="${esc(o)}">➜ Give all ${l.length}</button></span></h3>
       <div class="gthumbs">${(full ? l : l.slice(0, GIVE_PEEK)).map(thumb).join('')}${full ? '' : `<button class="gth more" data-gopen="${esc(o)}">+ ${l.length - GIVE_PEEK} more</button>`}</div></div>`;
@@ -1143,7 +1148,12 @@ async function giveCards(list) {
   col.pending = col.pending.filter(p => !done.includes(p)); done.forEach(p => give.pick.delete(p));
   await save(); give.busy = false; delete view.shop;
   toast(`${done.length} card${done.length === 1 ? ' is' : 's are'} in his binder`, { sub: fail ? `${fail} couldn't be added (offline?) and stay on the list` : '' });
-  await render(); if (cur && modal.classList.contains('on')) drawCard();   // given from the card window: it now shows the copy
+  const open = cur && modal.classList.contains('on'), at = open ? seqAt() : -1;
+  await render();
+  if (open) {   // given from the card window: it now shows the copy, and ‹ › still go on from its place in the list
+    if (at > -1 && seqAt() < 0) seq.splice(at, 0, { k: `${cur.db}:${cur.card.id}` });
+    drawCard();
+  }
 }
 
 async function exportCsv() {
