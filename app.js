@@ -69,7 +69,7 @@ function pocket(card, copies, label, opts = {}) {
   const attrs = opts.attrs || `data-card="${esc(card.db)}:${esc(card.id)}"`;
   const ghost = !have && !opts.plain && !opts.need;   // search results are shown in colour even when not owned
   const cls = opts.need && !have ? 'want' : ghost ? `miss${opts.away ? ' indeck' : ''}` : 'have';
-  return `<button class="cd ${cls}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost && !opts.away ? `<span class="num">${esc(label)}</span>` : ''}${chips ? `<div class="bd">${chips}</div>` : ''}${opts.own ? '<span class="own">✓</span>' : opts.away ? '<span class="own dk">🎴</span>' : ''}</div>
+  return `<button class="cd ${cls}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost && !opts.away ? `<span class="num"><i>${esc(label)}</i></span>` : ''}${chips ? `<div class="bd">${chips}</div>` : ''}${opts.own ? '<span class="own">✓</span>' : opts.away ? '<span class="own dk">🎴</span>' : ''}</div>
     <div class="cap">${esc(opts.cap ?? `${label} ${card.name}`)}</div></button>`;
 }
 
@@ -253,7 +253,7 @@ function dexCards(inDecks) {
   Object.values(by).forEach(l => l.sort((x, y) => rank(y) - rank(x) || lastAdded(y) - lastAdded(x)));
   return by;
 }
-const dexMiss = (n, name) => `<button class="cd miss dex" data-dex="${n}"><div class="pic"><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"><span class="num">#${n}</span></div><div class="cap">#${n} ${esc(name)}</div></button>`;
+const dexMiss = (n, name) => `<button class="cd miss dex" data-dex="${n}"><div class="pic"><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"><span class="num"><i>#${n}</i></span></div><div class="cap">#${n} ${esc(name)}</div></button>`;
 function renderDex() {
   const t = ++tick, by = dexCards(), away = dexCards(true);
   // Older cards saved without their Pokédex number, and every card when types are picked: details looked up once.

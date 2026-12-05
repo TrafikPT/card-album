@@ -22,6 +22,9 @@ main { padding: 10px 12px 12px; }
 .rail .set img, .rail .set .lg { width: 44px; }
 .rail .set b { font-size: 12px; }
 .tpop { width: 360px; }
+.tbtn { padding: 5px 8px; font-size: 12px; }
+.cd .num i { width: 42px; height: 42px; font-size: 14px; }
+.cd .bd { right: 8px; bottom: 8px; }
 .snav { padding: 0 6px; }
 .snav button { width: 48px; height: 48px; font-size: 26px; }
 .binder { padding: 10px; grid-template-columns: auto 26px auto; }
