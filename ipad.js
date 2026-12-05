@@ -12,16 +12,18 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
 (function () {
   var D = window.ALBUM_DATA || { collection: null, sets: {}, cards: {} };
   var API = 'https://api.tcgdex.net/v2', EXTRA = window.EXTRA_PICS || {};   // pictures.js: app/pictures.json
+  var LOGOS = window.EXTRA_LOGOS || {};                                       // pictures.js: app/logos.json
+  var logoOf = function (db, s) { return s.logo || (db === 'en' && LOGOS[s.id]) || null; };
   var none = function () { return Promise.reject(new Error('not on the iPad')); };
   var get = function (url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); }); };
-  var withImg = function (db, c) { var x = EXTRA[db + ':' + c.id]; return c.img || !x ? c : Object.assign({}, c, { img: x }); };
+  var withImg = function (db, c) { var x = EXTRA[db + ':' + c.id]; return x ? Object.assign({}, c, { img: x }) : c; };
   var setLists = {};
   function sets(db) {                                // newest first, without TCG Pocket (the mobile game)
     if (!setLists[db]) {
       setLists[db] = Promise.all([get(API + '/' + db + '/sets'), db === 'en' ? get(API + '/en/series/tcgp').then(function (s) { return s.sets.map(function (x) { return x.id; }); }) : []])
         .then(function (r) {
           return r[0].filter(function (s) { return r[1].indexOf(s.id) < 0; })
-            .map(function (s) { return { id: s.id, name: s.name, logo: s.logo || null, symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official }; }).reverse();
+            .map(function (s) { return { id: s.id, name: s.name, logo: logoOf(db, s), symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official }; }).reverse();
         })
         .catch(function (e) { delete setLists[db]; throw e; });
     }
@@ -34,7 +36,7 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
       var s = D.sets[db + ':' + id]; if (s) return Promise.resolve(s);
       return get(API + '/' + db + '/sets/' + encodeURIComponent(id)).then(function (d) {
         var cards = d.cards.map(function (c) { return withImg(db, { id: c.id, n: c.localId, name: c.name, img: c.image || null }); });
-        return { id: d.id, name: d.name, logo: d.logo || null, official: Math.min(d.cardCount.official || cards.length, cards.length), cards: cards };
+        return { id: d.id, name: d.name, logo: logoOf(db, d), official: Math.min(d.cardCount.official || cards.length, cards.length), cards: cards };
       });
     },
     card: function (db, id) { var c = D.cards[db + ':' + id]; return c ? Promise.resolve(c) : none(); },
