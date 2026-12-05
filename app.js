@@ -26,6 +26,12 @@ const deckOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id && 
 // With the switch on (localStorage.pendDots), an empty album pocket of such a card gets a small dot after its number.
 const pendingOf = (db, id) => (col.pending || []).filter(p => p.db === db && p.id === id);
 const pendDots = () => localStorage.pendDots !== '0';
+// The Pokédex numbers of those cards (for the Pokédex wish list); their details are looked up once.
+async function pendingDex() {
+  const l = col.pending || [], need = l.filter(p => !info[`${p.db}:${p.id}`]);
+  for (const db of ['en', 'ja']) { const ids = [...new Set(need.filter(p => p.db === db).map(p => p.id))]; if (ids.length) await loadInfo(db, ids); }
+  return new Set([].concat(...l.map(p => info[`${p.db}:${p.id}`]?.dex || [])));
+}
 const takePending = (db, id) => { const l = col.pending || [], i = l.findIndex(p => p.db === db && p.id === id); if (i > -1) l.splice(i, 1); return i > -1; };
 const albumHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && c.main && !c.deck).map(c => c.id)).size;
 // Albums in the side tabs: only those with at least one of his cards in the binder, plus the one open now
@@ -429,7 +435,7 @@ function renderDeck() {
       <span class="grow"></span>${busy ? '<span class="busy"><i class="spin"></i>Looking up cards…</span>' : ''}
       <div class="dring ${have === 60 ? 'ok' : have > 60 ? 'over' : ''}" style="--p:${Math.min(100, have / 60 * 100)}%"><span>${counted(`d:${d.id}`, have)}<small>of 60</small></span></div>
       ${ready ? '<div class="ready"><b>✓ Ready to play</b><small>max 4 of each · has a Basic</small></div>' : `<div class="checks">${checks}</div>`}
-      ${ro ? '' : `<button class="pb y" data-deckadd="${esc(d.id)}">${ICON.plus} Add cards</button>${want ? `<button class="pb" data-deckshop="${esc(d.id)}">🛒 Shopping list</button>` : ''}<button class="pb ic" data-deckedit="${esc(d.id)}" title="Rename or delete the deck">${ICON.pen}</button>`}</div>
+      ${ro ? '' : `<button class="pb y" data-deckadd="${esc(d.id)}">${ICON.plus} Add cards</button>${want ? `<button class="pb" data-deckshop="${esc(d.id)}">⭐ Wish list</button>` : ''}<button class="pb ic" data-deckedit="${esc(d.id)}" title="Rename or delete the deck">${ICON.pen}</button>`}</div>
     ${sec('Pokémon', pk)}${sec('Trainers', tr)}
     <div class="sec"><h2>Energy<small>${nEn}</small></h2>${en.length ? grid(en) : ''}<div class="en">${Object.entries(d.energy).map(tile).join('')}${addType}</div></div></div></div>`;
 }
@@ -947,9 +953,9 @@ async function renderParent() {
     view.album = view.album || 'dex';
     if (view.shop?.key !== view.album && view.album === 'dex') {               // the cheapest card of each Pokémon #1–480 not in the binder
       view.shop = { key: 'dex', rows: null, dex: true }; drawParent();
-      const s = await dexShopRun(view.force); view.force = false;
+      const pend = await pendingDex(), s = await dexShopRun(view.force); view.force = false;
       if (t !== tick) return;
-      Object.assign(view.shop, { rows: s.rows, fail: s.fail, none: s.none });
+      Object.assign(view.shop, { rows: s.rows, fail: s.fail, none: s.none, pend });
     } else if (view.shop?.key !== view.album && view.album.startsWith('deck:')) {     // a deck's cards still to get (×N each)
       const d = deckById(view.album.slice(5));
       view.shop = { key: view.album, rows: null, deck: d ? d.name : '?' }; drawParent();
@@ -962,7 +968,7 @@ async function renderParent() {
       const [db, id] = [view.album.slice(0, 2), view.album.slice(3)];
       view.shop = { key: view.album, rows: null }; drawParent();
       try {
-        const set = await getSet(db, id), miss = set.cards.slice(0, set.official).filter(c => !binderOf(db, c.id).length);   // a card only in a deck is missing from the binder
+        const set = await getSet(db, id), miss = set.cards.slice(0, set.official).filter(c => !binderOf(db, c.id).length && !pendingOf(db, c.id).length);   // a card only in a deck is missing from the binder; one bought but not given yet isn't
         await loadPrices(db, miss.map(c => c.id));
         if (t !== tick) return;
         view.shop.rows = miss.map(c => ({ ...c, db, p: prices[`${db}:${c.id}`]?.p ?? null, ph: prices[`${db}:${c.id}`]?.rev ? prices[`${db}:${c.id}`].ph : null, rarity: prices[`${db}:${c.id}`]?.rarity })).sort((a, b) => (a.p ?? 1e9) - (b.p ?? 1e9));
@@ -1052,13 +1058,13 @@ function drawParent(loading) {
     if (s?.dex && !s.rows) body = `<div class="empty">Looking for the cheapest card of each Pokémon he's missing: <b id="dexprog">${dexShop ? dexShop.done : 0} of ${dexShop ? dexShop.total : '…'}</b> done…<br>
       <span class="muted">The first time checks every English card's price and takes a few minutes; after that it's kept for a week.</span></div>`;
     else if (s?.dex) {
-      const got = dexCards(), rows = s.rows.filter(c => !got[c.dex]);   // a Pokémon added since drops off at once
+      const got = dexCards(), rows = s.rows.filter(c => !got[c.dex] && !(s.pend && s.pend.has(c.dex)));   // a Pokémon added (or bought, not given yet) since drops off at once
       const sum = a => a.reduce((x, c) => x + c.p, 0), cheap = rows.filter(c => c.p < .5), mid = rows.filter(c => c.p >= .5 && c.p < 3), dear = rows.filter(c => c.p >= 3);
       const day = new Date(Math.min(...rows.map(c => c.at))).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
       let run = 0;
       body = !rows.length ? `<div class="empty">${s.fail ? "Couldn't reach the card database." : `He has every Pokémon from #1 to #${DEX_GOAL}!`}</div>` : `<div class="callout"><b>${rows.length} Pokémon from #1–${DEX_GOAL} not in the binder</b> · ${eur(sum(rows))} for the cheapest card of each.<br>
         ${cheap.length} under €0.50: <b>${eur(sum(cheap))}</b> · ${mid.length} from €0.50 to €3: <b>${eur(sum(mid))}</b> · ${dear.length} over €3: <b>${eur(sum(dear))}</b><br>
-        <span class="muted">Each Pokémon's cheapest English card from any set (forms like Alolan or Mega count). Cardmarket trend prices without postage, checked ${day}.${s.none ? ` ${s.none} with no price are left out.` : ''}${s.fail ? ` ${s.fail} couldn't be checked (offline?).` : ''}</span>
+        <span class="muted">Each Pokémon's cheapest English card from any set (forms like Alolan or Mega count); Pokémon you've bought but not given yet (📬 To give) are left out. Cardmarket trend prices without postage, checked ${day}.${s.none ? ` ${s.none} with no price are left out.` : ''}${s.fail ? ` ${s.fail} couldn't be checked (offline?).` : ''}</span>
         <button class="pb" data-dexagain="1">↻ Check prices again</button></div>
         ${rows.some(c => pmatch(c.name)) ? '' : noMatch()}<table>${priceHead('dex', '<th class="r">Running total</th>')}
         ${sortPriceRows('dex', rows.filter(c => pmatch(c.name))).map(c => { run += c.p; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td class="muted">#${String(c.dex).padStart(3, '0')}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.setName)} <span class="muted">· ${esc(c.n)}</span></td><td>${rarityPill(c.rarity)}</td><td class="r tot"><b>${eur(c.p)}</b></td><td class="r muted">of ${c.versions}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
@@ -1071,7 +1077,7 @@ function drawParent(loading) {
       const head = s.deck ? `${s.rows.reduce((x, c) => x + c.qty, 0)} cards to get for ${esc(s.deck)}` : `${s.rows.length} of ${s.official} still missing`;
       body = s.deck && !s.rows.length ? `<div class="empty">${esc(s.deck)} has every card it needs.</div>` : `<div class="callout"><b>${head}</b> · ${eur(sum(s.rows))} for all of them.<br>
         ${cheap.length} cards under €0.50 each: <b>${eur(sum(cheap))}</b> · ${mid.length} cards from €0.50 to €3: <b>${eur(sum(mid))}</b> · ${dear.length} cards over €3: <b>${eur(sum(dear))}</b><br>
-        <span class="muted">Cardmarket trend prices, without postage; totals and order use the normal version. Sorted by price (cheapest first), the running total shows how far a budget goes.</span></div>
+        <span class="muted">Cardmarket trend prices, without postage; totals and order use the normal version. Sorted by price (cheapest first), the running total shows how far a budget goes.${s.deck ? '' : ' Cards bought but not given yet (📬 To give) are left out.'}</span></div>
         ${s.rows.some(c => pmatch(c.name)) ? '' : noMatch()}<table>${priceHead('shop', '<th class="r">Running total</th>')}
         ${sortPriceRows('shop', s.rows.filter(c => pmatch(c.name))).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b>${c.qty > 1 ? ` ×${c.qty}` : ''}</td><td>${esc(c.n)}</td><td>${rarityPill(c.rarity)}</td><td class="r tot"><b>${eur(c.p)}</b></td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
     }
@@ -1084,7 +1090,7 @@ function drawParent(loading) {
       <div class="tile"><span class="ic">✦</span><div>${counted('p:diff', ndiff)}<span>different cards</span></div></div>
       <div class="tile val"><span class="ic">€</span><div>${loading ? '<b>…</b>' : `<b data-count="p:total" data-to="${total}" data-eur="1">${eur(total)}</b>`}<span>estimated value</span></div></div>
       <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>
-    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button>${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}</div>
+    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}</div>
       ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum"><option value="dex" ${view.album === 'dex' ? 'selected' : ''}>⭐ Pokédex #1–${DEX_GOAL} · cheapest of each</option>${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
       <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
