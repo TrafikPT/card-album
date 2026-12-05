@@ -21,6 +21,12 @@ const save = () => api.save(col);
 const copiesOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id);
 const binderOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id && !c.deck);
 const deckOf = (db, id) => col.copies.filter(c => c.db === db && c.id === id && c.deck);
+// Cards bought for him but not given yet (col.pending, filled by scripts/import-orders.mjs; Prices → "📬 To give"):
+// { db, id, set, setName, n, name, img, order, paid, alt?, sure? }. He doesn't know about them: they never count as his.
+// With the switch on (localStorage.pendDots), an empty album pocket of such a card gets a small dot after its number.
+const pendingOf = (db, id) => (col.pending || []).filter(p => p.db === db && p.id === id);
+const pendDots = () => localStorage.pendDots !== '0';
+const takePending = (db, id) => { const l = col.pending || [], i = l.findIndex(p => p.db === db && p.id === id); if (i > -1) l.splice(i, 1); return i > -1; };
 const albumHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && c.main && !c.deck).map(c => c.id)).size;
 // Albums in the side tabs: only those with at least one of his cards in the binder, plus the one open now
 // (so a new album can be filled). Empty albums stay in the collection file, just hidden.
@@ -70,7 +76,7 @@ function pocket(card, copies, label, opts = {}) {
   const attrs = opts.attrs || `data-card="${esc(card.db)}:${esc(card.id)}"`;
   const ghost = !have && !opts.plain && !opts.need;   // search results are shown in colour even when not owned
   const cls = (opts.need && !have ? 'want' : ghost ? `miss${opts.away ? ' indeck' : ''}` : 'have') + (have && fresh.has(`${card.db}:${card.id}`) ? ' fresh' : '');
-  return `<button class="cd ${cls}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost && !opts.away ? `<span class="num"><i>${esc(label)}</i></span>` : ''}${chips ? `<div class="bd">${chips}</div>` : ''}${opts.own ? '<span class="own">✓</span>' : opts.away ? '<span class="own dk">🎴</span>' : ''}</div>
+  return `<button class="cd ${cls}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost && !opts.away ? `<span class="num"><i>${esc(label)}${opts.dot ? '<b class="dt"></b>' : ''}</i></span>` : ''}${chips ? `<div class="bd">${chips}</div>` : ''}${opts.own ? '<span class="own">✓</span>' : opts.away ? '<span class="own dk">🎴</span>' : ''}</div>
     <div class="cap">${esc(opts.cap ?? `${label} ${card.name}`)}</div></button>`;
 }
 
@@ -131,7 +137,8 @@ async function renderAlbum() {
   const all = every.filter(x => show === 'all' || (show === 'mine') === (x.mine.length > 0));
   const { list, busy } = arrange(all, albumSort, t);
   seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
-  const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away }));
+  const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away,
+    dot: !mine.length && pendDots() && pendingOf(c.db, c.id).length > 0 }));
   const have = a ? albumHave(a) : 0;
   app.innerHTML = binderHtml({ title: set.name, count: `${counted(`a:${view.db}:${view.id}`, have)} of ${set.official} found`, have, total: set.official, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
     ctrl: controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
@@ -766,6 +773,7 @@ async function stick() {
   const deck = deckById(pick.dest) ? pick.dest : null;
   let d; try { d = await addCopy(cur.db, cur.card.id, pick.lang[cur.db], pick.ver, cur.detail, false, deck); } catch { return noNet(); }
   const copy = col.copies[col.copies.length - 1];
+  if (takePending(cur.db, cur.card.id)) save();   // the card from an order he's now been given: off "To give"
   if (deck) toast(`🎴 ${d.name} went into ${deckById(deck).name}`); else addedNote(d, copy);
   delete view.shop; await render(); drawCard();   // the shopping list is worked out again without that card
 }
@@ -773,6 +781,7 @@ async function stick() {
 async function quickAdd(db, id, ver, btn) {   // international cards as English, Japanese as Japanese
   btn.disabled = true;
   let d; try { d = await addCopy(db, id, db === 'ja' ? 'ja' : 'en', ver); } catch { btn.disabled = false; return noNet(); }
+  if (takePending(db, id)) save();
   addedNote(d, col.copies[col.copies.length - 1]);
   await render();
 }
@@ -1028,7 +1037,8 @@ function drawParent(loading) {
   const rows = collectionRows(), total = rows.reduce((s, r) => s + r.tot, 0);
   const typing = document.activeElement?.id === 'pfind', at = typing && document.activeElement.selectionStart;   // keep typing in the box across redraws
   let body;
-  if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
+  if (view.tab === 'give') body = giveBody();
+  else if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
   else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') body = `<table>${priceHead('coll')}
     ${sortPriceRows('coll', rows.filter(r => pmatch(r.c.name))).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td class="muted">${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${rarityPill(r.c.rarity)}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${r.c.ver === 'normal' ? '<span class="muted">Normal</span>' : '<span class="vpill">✨ Reverse holo</span>'}</td>
@@ -1070,11 +1080,54 @@ function drawParent(loading) {
       <div class="tile"><span class="ic">✦</span><div>${counted('p:diff', ndiff)}<span>different cards</span></div></div>
       <div class="tile val"><span class="ic">€</span><div>${loading ? '<b>…</b>' : `<b data-count="p:total" data-to="${total}" data-eur="1">${eur(total)}</b>`}<span>estimated value</span></div></div>
       <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>
-    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button></div>
+    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button>${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}</div>
       ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum"><option value="dex" ${view.album === 'dex' ? 'selected' : ''}>⭐ Pokédex #1–${DEX_GOAL} · cheapest of each</option>${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
       <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
   if (typing) { const f = $('#pfind'); f.focus(); f.setSelectionRange(at, at); }
+}
+
+// Prices → "📬 To give": cards from Cardmarket orders not given to him yet, one group per order. Tick cards (or "Give all" of
+// an order) and they go in his binder as English normal copies with one save. "Needs a look": Cardmarket names only the card
+// and the set; where the set has look-alikes (same name, other picture) the price picked one, to check against the real card.
+const give = { pick: new Set(), open: new Set(), busy: false };   // picked entries (objects of col.pending), big orders shown in full
+const GIVE_PEEK = 28;                                              // a bigger order shows this many until "+ N more"
+function giveBody() {
+  const all = col.pending || [], rows = all.filter(p => pmatch(p.name)), arrived = col.arrived || [];
+  if (!all.length) return `<div class="empty">Nothing waiting. The cards of a new Cardmarket order come here once they're imported.</div>`;
+  give.pick.forEach(p => { if (!all.includes(p)) give.pick.delete(p); });
+  const sum = a => a.reduce((x, p) => x + (p.paid || 0), 0), at = p => all.indexOf(p);
+  const thumb = p => `<button class="gth ${give.pick.has(p) ? 'on' : ''}" data-gpick="${at(p)}">${pic(p)}<span class="ck">${give.pick.has(p) ? '✓' : ''}</span>${binderOf(p.db, p.id).length ? '<span class="has">has it</span>' : ''}
+    <b>${esc(p.name)}</b><small>${esc(p.setName || p.set)} · ${esc(p.n)} · <em>${eur(p.paid)}</em></small></button>`;
+  const unsure = rows.filter(p => p.sure === false && p.alt), lookAll = give.open.has('look') || unsure.length <= 8;
+  const look = !unsure.length ? '' : `<div class="gord"><h3>⚠️ Needs a look <small>${unsure.length} cards: their set has look-alikes, so Cardmarket's name doesn't say which picture. Click the one that matches the real card.</small></h3>
+    <div class="glook">${(lookAll ? unsure : unsure.slice(0, 6)).map(p => `<div class="q"><div><b>${esc(p.name)}</b><small>${esc(p.setName || p.set)} · order …${esc(p.order)}</small></div>
+      ${p.alt.map(a => `<button class="gth ${a.id === p.id ? 'on' : ''}" data-galt="${at(p)}|${esc(a.id)}">${pic({ db: p.db, name: p.name, n: a.n, img: a.img })}<span class="ck">${a.id === p.id ? '✓' : ''}</span><small>No. ${esc(a.n)} · ${esc(a.rarity)}</small></button>`).join('')}</div>`).join('')}${lookAll ? '' : `<button class="gth more look" data-gopen="look">+ ${unsure.length - 6} more</button>`}</div></div>`;
+  const bySetNum = (a, b) => (a.setName || a.set).localeCompare(b.setName || b.set) || String(a.n).localeCompare(String(b.n), undefined, { numeric: true });
+  const groups = [...new Set(all.map(p => p.order))].map(o => {
+    const l = rows.filter(p => p.order === o).sort(bySetNum), here = arrived.includes(o), full = give.open.has(o) || l.length <= GIVE_PEEK + 2;
+    if (!l.length) return '';
+    return `<div class="gord"><h3>Order …${esc(o)} <small>${l.length} cards · ${eur(sum(l))}</small><button class="st ${here ? 'here' : ''}" data-garr="${esc(o)}" title="Click to change">${here ? '📦 Arrived' : '🚚 On the way'}</button>
+      <span class="act"><button data-gall="${esc(o)}">${l.every(p => give.pick.has(p)) ? 'Unpick all' : 'Pick all'}</button><button class="g" data-ggive="${esc(o)}">➜ Give all ${l.length}</button></span></h3>
+      <div class="gthumbs">${(full ? l : l.slice(0, GIVE_PEEK)).map(thumb).join('')}${full ? '' : `<button class="gth more" data-gopen="${esc(o)}">+ ${l.length - GIVE_PEEK} more</button>`}</div></div>`;
+  }).join('');
+  const n = give.pick.size;
+  return `<div class="gbar"><span class="gi">📬</span><div><b>${all.length} cards from Cardmarket not given yet</b><small>${new Set(all.map(p => p.order)).size} orders · ${eur(sum(all))} paid</small></div>
+    <button class="gsw ${pendDots() ? 'on' : ''}" data-gdots="1"><i></i>Mark them in his albums (a small dot after the number)</button>
+    <button class="ggo" data-ggive="picked" ${n && !give.busy ? '' : 'disabled'}>➜ Give ${n || ''} picked</button></div>${look}${groups || noMatch()}`;
+}
+async function giveCards(list) {
+  if (!list.length || give.busy) return;
+  if (list.length > 20 && !confirm(`Put all ${list.length} cards in his binder?`)) return;
+  give.busy = true; drawParent(); toast(`Putting ${list.length} cards in his binder…`);
+  const done = []; let i = 0, fail = 0;
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (i < list.length) { const p = list[i++]; try { await addCopy(p.db, p.id, 'en', 'normal', null, true); done.push(p); } catch { fail++; } }
+  }));
+  col.pending = col.pending.filter(p => !done.includes(p)); done.forEach(p => give.pick.delete(p));
+  await save(); give.busy = false; delete view.shop;
+  toast(`${done.length} card${done.length === 1 ? ' is' : 's are'} in his binder`, { sub: fail ? `${fail} couldn't be added (offline?) and stay on the list` : '' });
+  render();
 }
 
 async function exportCsv() {
@@ -1097,7 +1150,7 @@ function render() {
   return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
   if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
@@ -1125,6 +1178,13 @@ document.addEventListener('click', ev => {
   else if (d.pdb) { picker.db = d.pdb; drawPicker(); }
   else if (d.add) addAlbum(picker.db, d.add);
   else if (d.ptab) { view.tab = d.ptab; render(); }
+  else if (d.gpick) { const p = col.pending[+d.gpick]; if (!give.pick.delete(p)) give.pick.add(p); drawParent(); }
+  else if (d.galt) { const [i, id] = d.galt.split('|'), p = col.pending[+i], a = p.alt.find(x => x.id === id); Object.assign(p, { id: a.id, n: a.n, img: a.img }); delete p.sure; save(); drawParent(); }
+  else if (d.garr) { const a = col.arrived = col.arrived || []; if (a.includes(d.garr)) a.splice(a.indexOf(d.garr), 1); else a.push(d.garr); save(); drawParent(); }
+  else if (d.gall) { const l = col.pending.filter(p => p.order === d.gall && pmatch(p.name)), all = l.every(p => give.pick.has(p)); l.forEach(p => all ? give.pick.delete(p) : give.pick.add(p)); drawParent(); }
+  else if (d.ggive) giveCards(d.ggive === 'picked' ? [...give.pick] : col.pending.filter(p => p.order === d.ggive && pmatch(p.name)));
+  else if (d.gopen) { give.open.add(d.gopen); drawParent(); }
+  else if (d.gdots) { localStorage.pendDots = pendDots() ? '0' : '1'; drawParent(); }
   else if (d.export) exportCsv();
   else if (d.sset) openSetResults(d.sset.slice(0, 2), d.sset.slice(3));
   else if (d.setlist) { searchSort = 'dear'; openSetResults(d.setlist.slice(0, 2), d.setlist.slice(3)); }   // album's "€ Card list": dearest first
