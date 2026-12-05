@@ -297,11 +297,15 @@ function dexCards(inDecks) {
   Object.values(by).forEach(l => l.sort((x, y) => rank(y) - rank(x) || lastAdded(y) - lastAdded(x)));
   return by;
 }
-const dexMiss = (n, name) => `<button class="cd miss dex" data-dex="${n}"><div class="pic"><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"><span class="num"><i>#${n}</i></span></div><div class="cap">#${n} ${esc(name)}</div></button>`;
+const dexMiss = (n, name, dot) => `<button class="cd miss dex" data-dex="${n}"><div class="pic"><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"><span class="num"><i>#${n}${dot ? '<b class="dt"></b>' : ''}</i></span></div><div class="cap">#${n} ${esc(name)}</div></button>`;
 function renderDex() {
   const t = ++tick, by = dexCards(), away = dexCards(true);
   // Older cards saved without their Pokédex number, and every card when types are picked: details looked up once.
-  const waiting = [...new Set(col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex || typeSel.size)).map(c => `${c.db}:${c.id}`))];
+  // Cards bought but not given yet (with the switch on): their Pokémon's empty pocket gets the small dot, so their details are needed too.
+  const pend = pendDots() ? col.pending || [] : [];
+  const waiting = [...new Set([...col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex || typeSel.size)),
+    ...pend.filter(p => !info[`${p.db}:${p.id}`])].map(c => `${c.db}:${c.id}`))];
+  const pendDex = new Set([].concat(...pend.map(p => info[`${p.db}:${p.id}`]?.dex || [])));
   if (waiting.length) {
     const dbs = [...new Set(waiting.map(k => k.slice(0, 2)))];
     Promise.all(dbs.map(db => loadInfo(db, waiting.filter(k => k.startsWith(db + ':')).map(k => k.slice(3))))).then(() => { if (t === tick) render(); });
@@ -315,7 +319,7 @@ function renderDex() {
     l.concat(a).forEach(x => { const k = `${x.c.db}:${x.c.id}`; seen[k] = x.c; if (!seq.some(s => s.k === k)) seq.push({ k, slot: slots.length }); });
     const inDecks = a.reduce((s, x) => s + x.mine.length, 0), attrs = `data-dex="${n}"`, cap = `#${n} ${name}`;
     // His only cards of it are in decks: the pocket stays empty for the binder, showing his deck card faded.
-    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs, cap, inDecks }) : a.length ? pocket(a[0].c, [], '', { attrs, cap, away: true }) : dexMiss(n, name));
+    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs, cap, inDecks }) : a.length ? pocket(a[0].c, [], '', { attrs, cap, away: true }) : dexMiss(n, name, pendDex.has(n)));
   });
   const got = Object.keys(by).length, counts = typeSel.size ? null : { all: DEX.length, mine: got, missing: DEX.length - got };
   app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${got} of ${DEX.length} Pokémon`, have: got, total: DEX.length, ctrl: controls({}, null, true, waiting.length > 0, counts) });
