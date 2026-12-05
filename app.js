@@ -749,12 +749,15 @@ function drawCard() {
   const copyRow = ({ c, i }) => `<div class="copy2"><span class="fl">${FLAG[c.lang] || c.lang}</span><div class="g"><b>${LANG_NAME[c.lang] || c.lang}</b><small>${c.ver === 'normal' ? 'Normal' : '✨ Reverse holo'}${c.at ? ' · added ' + addedOn(c.at).replace(/ \d\d:\d\d$/, '') : ''}</small></div>
     ${decks.length ? whereSeg(c, i) : ''}<button class="del" data-rm="${i}" title="Remove this copy">${ICON.trash}</button></div>`;
   const vprice = v => !p ? '' : v === 'normal' ? eur(p.p) : eur(p.ph);
+  const pend = view.name === 'parent' ? pendingOf(db, card.id) : [];   // bought, not given: only ever shown in Prices, never on his side
   modal.innerHTML = `${cardNav()}<div class="win card" style="--tint:${tint}"><button class="close" data-close="1">${ICON.x}</button>
     <div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div>
     <div class="info">
       <div class="eb">${al.logo ? `<img src="${al.logo}.png" alt="">` : ''}${esc(setName)}${setName ? ' · ' : ''}No. ${esc(card.n)}${al.official ? ` / ${al.official}` : ''}</div>
       <h3>${esc(card.name)}</h3>${tags ? `<div class="tags">${tags}</div>` : ''}
       <div class="ptiles">${tiles}</div><div class="src">Cardmarket trend price${ago ? ' · ' + ago : ''}</div>
+      ${pend.length ? `<div class="gpend"><span>📬</span><div><b>Bought, not given yet</b><small>Order …${esc(pend[0].order)} · ${eur(pend[0].paid)} paid${pend.length > 1 ? ` · ${pend.length} copies` : ''}</small></div>
+        <button data-ggive="one">➜ Give it to him</button></div>` : ''}
       ${mine.length ? `<h5>${decks.length ? 'Where are they?' : 'In the binder'} · ${mine.length}</h5>` + mine.map(copyRow).join('') : ''}
       ${wanting.map(d => `<div class="copy2 want"><span class="fl">🎴</span><div class="g"><b>${esc(d.name)}</b><small>still needs ${wantOf(d, db, card.id)}</small></div><button class="pm" data-wq="${esc(d.id)}" data-n="-1" title="One less">−</button><button class="pm" data-wq="${esc(d.id)}" data-n="1" title="One more">＋</button></div>`).join('')}
       <h5>${mine.length ? 'Got another one?' : 'Which one do you have?'}</h5>
@@ -1107,8 +1110,10 @@ function giveBody() {
   if (!all.length) return `<div class="empty">Nothing waiting. The cards of a new Cardmarket order come here once they're imported.</div>`;
   give.pick.forEach(p => { if (!all.includes(p)) give.pick.delete(p); });
   const sum = a => a.reduce((x, p) => x + (p.paid || 0), 0), at = p => all.indexOf(p);
-  const thumb = p => `<button class="gth ${give.pick.has(p) ? 'on' : ''}" data-gpick="${at(p)}">${pic(p)}<span class="ck">${give.pick.has(p) ? '✓' : ''}</span>${binderOf(p.db, p.id).length ? '<span class="has">has it</span>' : ''}
-    <b>${esc(p.name)}</b><small>${esc(p.setName || p.set)} · ${esc(p.n)} · <em>${eur(p.paid)}</em></small></button>`;
+  // A click on the card opens the card window (with "Give it to him"); the box in its top-left corner picks it for "Give N picked".
+  const thumb = p => { seen[`${p.db}:${p.id}`] = { db: p.db, id: p.id, n: p.n, name: p.name, img: p.img, set: p.set, setName: p.setName };
+    return `<div class="gth ${give.pick.has(p) ? 'on' : ''}"><button class="op" data-card="${esc(p.db)}:${esc(p.id)}">${pic(p)}${binderOf(p.db, p.id).length ? '<span class="has">has it</span>' : ''}
+    <b>${esc(p.name)}</b><small>${esc(p.setName || p.set)} · ${esc(p.n)} · <em>${eur(p.paid)}</em></small></button><button class="ck" data-gpick="${at(p)}" title="Pick it to give">${give.pick.has(p) ? '✓' : ''}</button></div>`; };
   const unsure = rows.filter(p => p.sure === false && p.alt), lookAll = give.open.has('look') || unsure.length <= 8;
   const look = !unsure.length ? '' : `<div class="gord"><h3>⚠️ Needs a look <small>${unsure.length} cards: their set has look-alikes, so Cardmarket's name doesn't say which picture. Click the one that matches the real card.</small></h3>
     <div class="glook">${(lookAll ? unsure : unsure.slice(0, 6)).map(p => `<div class="q"><div><b>${esc(p.name)}</b><small>${esc(p.setName || p.set)} · order …${esc(p.order)}</small></div>
@@ -1124,6 +1129,7 @@ function giveBody() {
   const n = give.pick.size;
   return `<div class="gbar"><span class="gi">📬</span><div><b>${all.length} cards from Cardmarket not given yet</b><small>${new Set(all.map(p => p.order)).size} orders · ${eur(sum(all))} paid</small></div>
     <button class="gsw ${pendDots() ? 'on' : ''}" data-gdots="1"><i></i>Mark them in his albums (a small dot after the number)</button>
+    <span class="ghint">${n ? `${n} picked · go in as English, normal` : '☐ corner = pick it<br>click the card = open it'}</span>
     <button class="ggo" data-ggive="picked" ${n && !give.busy ? '' : 'disabled'}>➜ Give ${n || ''} picked</button></div>${look}${groups || noMatch()}`;
 }
 async function giveCards(list) {
@@ -1137,7 +1143,7 @@ async function giveCards(list) {
   col.pending = col.pending.filter(p => !done.includes(p)); done.forEach(p => give.pick.delete(p));
   await save(); give.busy = false; delete view.shop;
   toast(`${done.length} card${done.length === 1 ? ' is' : 's are'} in his binder`, { sub: fail ? `${fail} couldn't be added (offline?) and stay on the list` : '' });
-  render();
+  await render(); if (cur && modal.classList.contains('on')) drawCard();   // given from the card window: it now shows the copy
 }
 
 async function exportCsv() {
@@ -1192,7 +1198,7 @@ document.addEventListener('click', ev => {
   else if (d.galt) { const [i, id] = d.galt.split('|'), p = col.pending[+i], a = p.alt.find(x => x.id === id); Object.assign(p, { id: a.id, n: a.n, img: a.img }); delete p.sure; save(); drawParent(); }
   else if (d.garr) { const a = col.arrived = col.arrived || []; if (a.includes(d.garr)) a.splice(a.indexOf(d.garr), 1); else a.push(d.garr); save(); drawParent(); }
   else if (d.gall) { const l = col.pending.filter(p => p.order === d.gall && pmatch(p.name)), all = l.every(p => give.pick.has(p)); l.forEach(p => all ? give.pick.delete(p) : give.pick.add(p)); drawParent(); }
-  else if (d.ggive) giveCards(d.ggive === 'picked' ? [...give.pick] : col.pending.filter(p => p.order === d.ggive && pmatch(p.name)));
+  else if (d.ggive) giveCards(d.ggive === 'one' ? pendingOf(cur.db, cur.card.id).slice(0, 1) : d.ggive === 'picked' ? [...give.pick] : col.pending.filter(p => p.order === d.ggive && pmatch(p.name)));
   else if (d.gopen) { give.open.add(d.gopen); drawParent(); }
   else if (d.gdots) { localStorage.pendDots = pendDots() ? '0' : '1'; drawParent(); }
   else if (d.export) exportCsv();
