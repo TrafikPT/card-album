@@ -34,7 +34,7 @@ function go(v) {
   if (['albums', 'shelf', 'decks'].includes(v.name)) v = lastAlbums;
   if (['mine', 'album', 'dex', 'deck'].includes(v.name)) lastAlbums = v;
   if (v.name !== 'search') deckAdd = null;          // "＋ Add cards" to a deck lasts only while searching for them
-  typeOpen = false;
+  typeOpen = false; menuOpen = null; closeTa();
   view = v; if (v.name !== 'search') $('#q').value = ''; window.scrollTo(0, 0); render(); }
 
 // ---------- pictures ----------
@@ -68,7 +68,7 @@ function pocket(card, copies, label, opts = {}) {
     + (opts.away ? '<span class="dk">in a deck</span>' : '') + (opts.inDecks ? `<span class="dk">🎴 ${opts.inDecks}</span>` : '') + (opts.need ? `<span class="dk">need ${opts.need}</span>` : '');
   const attrs = opts.attrs || `data-card="${esc(card.db)}:${esc(card.id)}"`;
   const ghost = !have && !opts.plain && !opts.need;   // search results are shown in colour even when not owned
-  const cls = opts.need && !have ? 'want' : ghost ? `miss${opts.away ? ' indeck' : ''}` : 'have';
+  const cls = (opts.need && !have ? 'want' : ghost ? `miss${opts.away ? ' indeck' : ''}` : 'have') + (have && fresh.has(`${card.db}:${card.id}`) ? ' fresh' : '');
   return `<button class="cd ${cls}" ${attrs}><div class="pic">${pic(card, have ? copies[0].lang : null, opts.q)}${ghost && !opts.away ? `<span class="num"><i>${esc(label)}</i></span>` : ''}${chips ? `<div class="bd">${chips}</div>` : ''}${opts.own ? '<span class="own">✓</span>' : opts.away ? '<span class="own dk">🎴</span>' : ''}</div>
     <div class="cap">${esc(opts.cap ?? `${label} ${card.name}`)}</div></button>`;
 }
@@ -79,22 +79,43 @@ function pocket(card, copies, label, opts = {}) {
 // 4 pockets a row (12-pocket pages) when the window is wide enough for the cards to stay nearly as big as with 3
 // (the numbers match --chrome and --aside in app.css).
 function colsNow() {
-  const ch = c => Math.min((innerHeight - 318) / 3, (innerWidth - 600 - c * 24) / (2 * c) * 1.37);
+  const ch = c => Math.min((innerHeight - CHROME) / 3, (innerWidth - 600 - c * 24) / (2 * c) * 1.37);
   return ch(4) >= ch(3) * 0.9 ? 4 : 3;
 }
+const CHROME = window.VIEWER ? 290 : 360;          // = --chrome in app.css / ipad.css
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => ['album', 'mine', 'dex'].includes(view.name) && render(), 150); });
-function binderHtml({ title, slots, tabKey, count, ctrl = '', logo }) {
+// Small drawn icons for the buttons.
+const svg = (d, sz, w) => `<svg viewBox="0 0 24 24" width="${sz}" height="${sz}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON = {
+  l: svg('<path d="M15 5l-7 7 7 7"/>', 30, 2.6), r: svg('<path d="M9 5l7 7-7 7"/>', 30, 2.6),
+  sort: svg('<path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/>', 16, 2.2), down: svg('<path d="M6 9l6 6 6-6"/>', 13, 3),
+  euro: svg('<path d="M18 6.5A7 7 0 1 0 18 17.5M4 10h10M4 14h9"/>', 17, 2.2), plus: svg('<path d="M12 5v14M5 12h14"/>', 16, 3),
+  trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', 16, 2.2), x: svg('<path d="M6 6l12 12M18 6L6 18"/>', 18, 2.6),
+  back: svg('<path d="M15 5l-7 7 7 7"/>', 22, 2.6), pen: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 16, 2.2),
+};
+// Under the binder: one dot per spread (the open one long and yellow), or a slim track when there are too many to count.
+function pageDots(spreads) {
+  if (spreads < 2) return '<div class="dots"></div>';
+  const label = `<span>Pages ${view.page * 2 + 1}–${view.page * 2 + 2} of ${spreads * 2}</span>`;
+  if (spreads > 16) return `<div class="dots"><button class="track" data-track="${spreads}" title="Jump to a page"><i style="left:${view.page / spreads * 100}%;width:${Math.max(2, 100 / spreads)}%"></i></button>${label}</div>`;
+  return `<div class="dots">${Array.from({ length: spreads }, (_, i) => `<button class="${i === view.page ? 'on' : ''}" data-pgto="${i}" title="Pages ${i * 2 + 1}–${i * 2 + 2}"></button>`).join('')}${label}</div>`;
+}
+let turn = 0;                                       // 1 / -1: the page was just turned that way (the pages slide in)
+// have / total: a green progress bar under the title (albums, Pokédex); count: the text beside it.
+function binderHtml({ title, slots, tabKey, count, ctrl = '', logo, have, total }) {
   const cols = colsNow(), per = cols * 3, spreads = Math.max(1, Math.ceil(slots.length / (2 * per)));
   view.page = Math.max(0, Math.min(spreads - 1, view.page || 0));
   const pg = k => `<div class="pg">${slots.slice((view.page * 2 + k) * per, (view.page * 2 + k + 1) * per).join('')}</div>`;
-  const prev = `<button data-pg="-1" ${view.page === 0 ? 'disabled' : ''}>‹</button>`, next = `<button data-pg="1" ${view.page >= spreads - 1 ? 'disabled' : ''}>›</button>`;
-  const pages = `Pages ${view.page * 2 + 1}–${view.page * 2 + 2} of ${spreads * 2}`;
+  const prev = `<button data-pg="-1" ${view.page === 0 ? 'disabled' : ''} title="Previous pages">${ICON.l}</button>`, next = `<button data-pg="1" ${view.page >= spreads - 1 ? 'disabled' : ''} title="Next pages">${ICON.r}</button>`;
+  const bar = total ? `<span class="bar"><i style="width:${Math.max(2, Math.min(100, have / total * 100))}%"></i></span>` : '';
+  const anim = turn > 0 ? 'turn-next' : turn < 0 ? 'turn-prev' : ''; turn = 0;
   return `<div class="wrap" style="--cols:${cols}">
     ${rail(tabKey)}
-    <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<h1>${esc(title)}</h1>
-      <span class="cnt">${count}</span><span class="grow"></span>${typeMenu()}${ctrl}<span class="pages">${pages}</span></div>
-      <div class="row"><div class="snav">${prev}</div><div class="binder">${pg(0)}<div class="rings"><i></i><i></i><i></i></div>${pg(1)}</div><div class="snav">${next}</div></div></div></div>`;
+    <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<div class="tt"><h1>${esc(title)}</h1><div class="prog">${bar}<span>${count}</span></div></div>
+      <span class="grow"></span>${typeMenu()}${ctrl}</div>
+      <div class="row"><div class="snav">${prev}</div><div class="binder ${anim}">${pg(0)}<div class="rings"><i></i><i></i><i></i></div>${pg(1)}</div><div class="snav">${next}</div></div>
+      ${pageDots(spreads)}</div></div>`;
 }
 
 async function renderAlbum() {
@@ -102,13 +123,16 @@ async function renderAlbum() {
   let set; try { set = await getSet(view.db, view.id); } catch { return fail(); }
   if (t !== tick) return;
   // Which pockets show (all / his / missing, picked types) and their order; each card keeps its own number and ★ for secret cards.
-  const all = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length }))
-    .filter(x => show === 'all' || (show === 'mine') === (x.mine.length > 0));
+  const every = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length }));
+  const typed = every.filter(x => typeOk(inf(x))), counts = { all: typed.length, mine: typed.filter(x => x.mine.length).length };
+  counts.missing = counts.all - counts.mine;
+  const all = every.filter(x => show === 'all' || (show === 'mine') === (x.mine.length > 0));
   const { list, busy } = arrange(all, albumSort, t);
   seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
   const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away }));
-  app.innerHTML = binderHtml({ title: set.name, count: `${a ? albumHave(a) : 0} of ${set.official}`, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
-    ctrl: controls(SORT_NAMES, albumSort, true, busy) + (window.VIEWER ? '' : `<div class="chips"><button class="chip" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Every card of this set with its price, dearest first">€ Card list</button></div>`) });
+  const have = a ? albumHave(a) : 0;
+  app.innerHTML = binderHtml({ title: set.name, count: `${counted(`a:${view.db}:${view.id}`, have)} of ${set.official} found`, have, total: set.official, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
+    ctrl: controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
 }
 
 // ---------- show / sort inside an album ----------
@@ -165,8 +189,19 @@ function typeMenu() {
   const pop = typeOpen ? `<div class="tpop"><h4>Show only these types</h4><div class="g">${Object.keys(TYPE_ICON).map(k =>
     `<button class="ty ${typeSel.has(k) ? 'on' : ''}" data-type="${k}" style="--t:${TYPE_ICON[k][1]}">${typeDot(k, 16)}${k === 'Lightning' ? 'Electric' : k}</button>`).join('')}</div>
     ${typeSel.size ? '<button class="clr" data-type="">✕ Show all types</button>' : ''}</div>` : '';
-  return `<div class="tmenu"><button class="tbtn ${typeSel.size ? 'on' : ''}" data-typepop="1">Types${[...typeSel].map(k => typeDot(k, 12)).join('')} ▾</button>${pop}</div>`;
+  const dots = typeSel.size ? [...typeSel].map(k => typeDot(k, 12)).join('') : `<span class="tdots">${['Fire', 'Water', 'Grass', 'Lightning'].map(k => `<i style="background:${TYPE_ICON[k][1]}"></i>`).join('')}</span>`;
+  return `<div class="tmenu"><button class="pb tbtn ${typeSel.size ? 'on' : ''}" data-typepop="1">${dots}Types ${ICON.down}</button>${pop}</div>`;
 }
+// A drop-down menu in a title bar (the sort orders): the button shows the one in use; one menu open at a time.
+let menuOpen = null;
+function dropMenu(id, label, items, cur, attr) {
+  const now = items.find(([k]) => k === cur) || items[0];
+  const pop = menuOpen === id ? `<div class="menu">${items.map(([k, l]) => `<button class="${k === cur ? 'on' : ''}" data-${attr}="${k}">${l}${k === cur ? '<span class="ck">✓</span>' : ''}</button>`).join('')}</div>` : '';
+  return `<div class="mwrap"><button class="pb ${menuOpen === id ? 'open' : ''}" data-menu="${id}">${ICON.sort}<span class="k">${label}</span>${esc(now[1])}${ICON.down}</button>${pop}</div>`;
+}
+// All / ⭐ Mine / 👻 Missing as one switch, with how many cards each would show.
+const showSeg = (attr, cur, names, counts) => `<div class="seg3">${Object.entries(names).map(([k, l]) =>
+  `<button class="${k === cur ? 'on' : ''}" data-${attr}="${k}">${l}${counts && counts[k] != null ? `<b>${counts[k]}</b>` : ''}</button>`).join('')}</div>`;
 
 // ---------- the side column: My cards and the Pokédex, then his decks and the sets ----------
 // Decks and Sets fold on a click of their heading (kept in localStorage.fold; Sets start folded). A folded group still
@@ -212,13 +247,13 @@ const ALBUM_SORT = {
   rarity: (x, y) => rarityRank(inf(y)?.rarity) - rarityRank(inf(x)?.rarity),
   added: (x, y) => lastAdded(y) - lastAdded(x),
 };
-const SORT_NAMES = { num: 'No.', name: 'A–Z', type: 'Type', dex: 'Pokédex', rarity: 'Rarest', added: 'Newest' };
-const MINE_SORTS = { added: 'Newest', name: 'A–Z', type: 'Type', dex: 'Pokédex', rarity: 'Rarest' };   // "My cards" has no set numbers
+const SORT_NAMES = { num: 'Number', name: 'Name A–Z', type: 'Type', dex: 'Pokédex', rarity: 'Rarest first', added: 'Newest first' };
+const MINE_SORTS = { added: 'Newest first', name: 'Name A–Z', type: 'Type', dex: 'Pokédex', rarity: 'Rarest first' };   // "My cards" has no set numbers
 const SHOW_NAMES = { all: 'All', mine: '⭐ Mine', missing: '👻 Missing' };
-// The buttons in the title bar: show (albums only) and sort.
-function controls(sorts, cur, withShow, busy) {
-  const chips = (attr, names, on) => Object.entries(names).map(([k, l]) => `<button class="chip ${k === on ? 'on' : ''}" data-${attr}="${k}">${l}</button>`).join('');
-  return `${busy ? '<span class="busy">Looking up cards…</span>' : ''}<div class="chips">${withShow ? chips('show', SHOW_NAMES, show) + (Object.keys(sorts).length ? '<span class="sep"></span>' : '') : ''}${chips('sort', sorts, cur)}</div>`;
+// The title bar's controls: show (albums, Pokédex) with counts, and the sort menu.
+function controls(sorts, cur, withShow, busy, counts) {
+  return `${busy ? '<span class="busy"><i class="spin"></i>Looking up cards…</span>' : ''}${withShow ? showSeg('show', show, SHOW_NAMES, counts) : ''}`
+    + (Object.keys(sorts).length ? dropMenu('sort', 'Sort', Object.entries(sorts), cur, 'sort') : '');
 }
 
 // All his cards from every set (newest first, or sorted): one pocket per different card, with flags and ×2 for doubles.
@@ -232,7 +267,7 @@ function renderMine() {
   const { list, busy } = arrange(all, mineSort, t);
   seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
   const slots = list.map(({ c, mine }) => pocket(c, mine, c.n, { cap: c.name, inDecks: mine.filter(x => x.deck).length }));
-  app.innerHTML = binderHtml({ title: 'My cards', slots, tabKey: 'mine', count: typeSel.size ? `${list.length} of ${keys.size} cards` : `${keys.size} cards`, ctrl: controls(MINE_SORTS, mineSort, false, busy) });
+  app.innerHTML = binderHtml({ title: 'My cards', slots, tabKey: 'mine', count: typeSel.size ? `${list.length} of ${keys.size} different cards` : `${keys.size} different cards · ${col.copies.length} in all`, ctrl: controls(MINE_SORTS, mineSort, false, busy) });
 }
 
 // ---------- Pokédex: every Pokémon (window.DEX, from scripts/build-pokedex.mjs), in Pokédex order ----------
@@ -273,7 +308,8 @@ function renderDex() {
     // His only cards of it are in decks: the pocket stays empty for the binder, showing his deck card faded.
     slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs, cap, inDecks }) : a.length ? pocket(a[0].c, [], '', { attrs, cap, away: true }) : dexMiss(n, name));
   });
-  app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${Object.keys(by).length} of ${DEX.length}`, ctrl: controls({}, null, true, waiting.length > 0) });
+  const got = Object.keys(by).length, counts = typeSel.size ? null : { all: DEX.length, mine: got, missing: DEX.length - got };
+  app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${got} of ${DEX.length} Pokémon`, have: got, total: DEX.length, ctrl: controls({}, null, true, waiting.length > 0, counts) });
 }
 // A Pokédex pocket clicked: one card opens the card window, several are listed first; a missing one searches
 // for that Pokémon so a card can be added (the iPad, without search, shows its big artwork).
@@ -369,10 +405,18 @@ function renderDeck() {
   const addType = ro ? '' : view.pickEnergy
     ? `<div class="etypes">${ENERGY.filter(t => !(t in d.energy)).map(t => `<button data-en="${t}" data-n="1" style="--t:${TYPE_ICON[t][1]}" title="${t} Energy">${typeSvg(t, 22)}</button>`).join('')}</div>`
     : '<button class="etile add" data-entype="1">＋ another type</button>';
-  const nEn = energyOf(d) + en.reduce((s, g) => s + g.mine.length + g.need, 0);
-  app.innerHTML = `<div class="wrap">${rail(`deck:${d.id}`)}<div class="deckv"><div class="top"><h1>${esc(d.name)}</h1><span class="cnt">${have} / 60</span>
-      <div class="checks">${checks}</div><span class="grow"></span>${busy ? '<span class="busy">Looking up cards…</span>' : ''}
-      ${ro ? '' : `<button class="back y" data-deckadd="${esc(d.id)}">＋ Add cards</button>${want ? `<button class="back" data-deckshop="${esc(d.id)}">🛒 Shopping list</button>` : ''}<button class="back" data-deckedit="${esc(d.id)}">✏️ Rename</button>`}</div>
+  const nOf = l => l.reduce((s, g) => s + g.mine.length + g.need, 0), nEn = energyOf(d) + nOf(en), nPk = nOf(pk), nTr = nOf(tr);
+  // Header: the deck's star Pokémon, the mix of Pokémon / Trainers / Energy, a ring filling up to 60, and "Ready to play" when every check passes.
+  const ready = have === 60 && !want && !over.length && basic, art = deckStar(d), full = Math.max(60, nPk + nTr + nEn);
+  const mix = [[nPk, 'Pokémon', '#f0a04b'], [nTr, 'Trainers', '#3d9be9'], [nEn, 'Energy', deckColor(d)]];
+  app.innerHTML = `<div class="wrap">${rail(`deck:${d.id}`)}<div class="deckv"><div class="dhead" style="--c:${deckColor(d)}">
+      <span class="face">${art ? `<img src="${onDisk(DEX_ART(art))}" alt="">` : '🎴'}</span>
+      <div class="tt"><h1>${esc(d.name)}</h1><div class="mix">${mix.map(([n, , c]) => `<i style="width:${n / full * 100}%;background:${c}"></i>`).join('')}</div>
+        <div class="lg3">${mix.map(([n, l, c]) => `<span><i style="background:${c}"></i>${n} ${l}</span>`).join('')}</div></div>
+      <span class="grow"></span>${busy ? '<span class="busy"><i class="spin"></i>Looking up cards…</span>' : ''}
+      <div class="dring ${have === 60 ? 'ok' : have > 60 ? 'over' : ''}" style="--p:${Math.min(100, have / 60 * 100)}%"><span>${counted(`d:${d.id}`, have)}<small>of 60</small></span></div>
+      ${ready ? '<div class="ready"><b>✓ Ready to play</b><small>max 4 of each · has a Basic</small></div>' : `<div class="checks">${checks}</div>`}
+      ${ro ? '' : `<button class="pb y" data-deckadd="${esc(d.id)}">${ICON.plus} Add cards</button>${want ? `<button class="pb" data-deckshop="${esc(d.id)}">🛒 Shopping list</button>` : ''}<button class="pb ic" data-deckedit="${esc(d.id)}" title="Rename or delete the deck">${ICON.pen}</button>`}</div>
     ${sec('Pokémon', pk)}${sec('Trainers', tr)}
     <div class="sec"><h2>Energy<small>${nEn}</small></h2>${en.length ? grid(en) : ''}<div class="en">${Object.entries(d.energy).map(tile).join('')}${addType}</div></div></div></div>`;
 }
@@ -433,9 +477,68 @@ $('#q').addEventListener('input', ev => {
   clearTimeout(searchTimer); const q = ev.target.value.trim();
   // Too short to search: back to the binder, but keep what is typed (go() empties the box), so typing over a selection works.
   if (q.length < 2 && deckAdd && view.name === 'search') { view = { name: 'search', q: '', results: [], sets: [] }; render(); return; }   // still adding to the deck
-  if (q.length < 2) { if (view.name === 'search') { const typed = ev.target.value; go({ name: 'shelf' }); ev.target.value = typed; } return; }
-  searchTimer = setTimeout(() => runSearch(q), 350);
+  if (q.length < 2) { closeTa(); if (view.name === 'search' && !deckAdd) { const typed = ev.target.value; go({ name: 'shelf' }); ev.target.value = typed; } return; }
+  // Adding cards to a deck: straight to the results (their 🎴＋ buttons); otherwise a panel of suggestions as he types.
+  searchTimer = setTimeout(() => deckAdd ? runSearch(q) : suggest(q), deckAdd ? 350 : 200);
 });
+$('#q').addEventListener('focus', ev => { const q = ev.target.value.trim(); if (q.length >= 2 && !deckAdd && view.name !== 'search') suggest(q); });
+$('#q').addEventListener('keydown', ev => {
+  const ta = $('#ta'), items = ta ? [...ta.querySelectorAll('[data-ta]')] : [], at = items.findIndex(x => x.classList.contains('sel'));
+  if (ev.key === 'Escape') { closeTa(); ev.target.blur(); return; }
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    if (!items.length) return; ev.preventDefault();
+    const n = ev.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length : at) - 1;
+    items.forEach((x, i) => x.classList.toggle('sel', i === n)); return;
+  }
+  if (ev.key === 'Enter') {
+    const q = ev.target.value.trim(); if (q.length < 2) return;
+    clearTimeout(searchTimer);
+    if (at >= 0) items[at].click(); else { closeTa(); runSearch(q); }
+  }
+});
+
+// ---------- suggestions while typing (2026-12-05): Pokémon (with his cards of each), the first cards, sets ----------
+// Enter or "All N cards →" opens the full results; ↑↓ pick a suggestion; Esc or a click elsewhere closes the panel.
+let taN = 0;
+function closeTa() { taN++; $('#ta')?.remove(); document.body.classList.remove('ta-on'); }
+async function suggest(q) {
+  const n = ++taN, low = plain(q);
+  const mons = DEX.map((name, i) => ({ name, n: i + 1, k: plain(name).startsWith(low) ? 0 : plain(name).includes(low) ? 1 : 2 })).filter(x => x.k < 2).sort((a, b) => a.k - b.k || a.n - b.n).slice(0, 3);
+  drawTa(q, mons, null, null);
+  const [r, sets] = await Promise.all([api.search(q).catch(() => []), findSets(q).catch(() => [])]);
+  if (n !== taN) return;
+  const cards = r.slice(0, 6).map(c => ({ ...c, db: 'en' }));
+  cards.forEach(c => { seen[`${c.db}:${c.id}`] = c; });
+  drawTa(q, mons, cards, sets.slice(0, 3), r.length);
+  if (!window.VIEWER && cards.some(c => !prices[`${c.db}:${c.id}`])) {
+    try { await loadPrices('en', cards.map(c => c.id)); } catch { return; }
+    if (n === taN) drawTa(q, mons, cards, sets.slice(0, 3), r.length);
+  }
+}
+function drawTa(q, mons, cards, sets, total) {
+  const by = dexCards(), sel = $('#ta .sel')?.dataset.ta;
+  const mon = m => { const mine = (by[m.n] || []).length;
+    return `<button class="mon" data-ta="p:${esc(m.name)}"><img src="${onDisk(DEX_ART(m.n))}" alt=""><span><b>${esc(m.name)}</b><small>#${String(m.n).padStart(3, '0')} · ${mine ? `<em>✓ ${mine} yours</em>` : 'missing'}</small></span></button>`; };
+  const card = c => { const p = prices[`${c.db}:${c.id}`];
+    return `<button class="tc" data-ta="c:${esc(c.db)}:${esc(c.id)}" title="${esc(c.name)} · ${esc(c.setName || '')}">${c.img ? `<img src="${picUrl(c.img)}" alt="">` : `<span class="noimg">${esc(c.name)}</span>`}${p && p.p != null ? `<span class="pr">${eur(p.p)}</span>` : ''}${ownsResult(c) ? '<i class="own">✓</i>' : ''}</button>`; };
+  const setRow = s => `<button class="st" data-ta="s:${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png" alt="">` : s.db === 'ja' ? FLAG.ja : '📘'}</span>${esc(s.name)}<small>${s.official || s.total} cards</small></button>`;
+  const body = (mons.length ? `<h4>Pokémon</h4><div class="mons">${mons.map(mon).join('')}</div>` : '')
+    + (cards == null ? `<h4>Cards</h4><div class="cards">${'<span class="tc skel"></span>'.repeat(6)}</div>`
+      : cards.length ? `<h4>Cards <button data-ta="q:${esc(q)}">All ${total} cards →</button></h4><div class="cards">${cards.map(card).join('')}</div>` : '')
+    + (sets?.length ? `<h4>Sets</h4><div class="sets">${sets.map(setRow).join('')}</div>` : '')
+    + (cards && !cards.length && !mons.length && !sets?.length ? `<p class="none">Nothing called “${esc(q)}”. Japanese cards are found by their set.</p>` : '');
+  let el = $('#ta'); if (!el) { el = document.createElement('div'); el.id = 'ta'; document.body.append(el); }
+  el.innerHTML = body + `<div class="foot"><span><kbd>↑↓</kbd>pick</span><span><kbd>↵</kbd>${window.VIEWER ? 'search' : 'all results'}</span><span><kbd>esc</kbd>close</span></div>`;
+  const keep = sel && el.querySelector(`[data-ta="${CSS.escape(sel)}"]`); if (keep) keep.classList.add('sel');
+  document.body.classList.add('ta-on');
+}
+function pickTa(v) {
+  const q = $('#q').value.trim(); closeTa();
+  const [kind, ...rest] = v.split(':'), arg = rest.join(':');
+  if (kind === 'p' || kind === 'q') { if (kind === 'p') $('#q').value = arg; runSearch(kind === 'p' ? arg : q); }
+  else if (kind === 'c') { $('#q').blur(); openCard(arg.slice(0, 2), arg.slice(3)); }
+  else if (kind === 's') { view = { name: 'search', q }; openSetResults(arg.slice(0, 2), arg.slice(3)); }
+}
 // Sets whose name or code matches, international first; "mcdonalds" finds "McDonald's".
 const plain = s => s.toLowerCase().replace(/['’.&-]/g, '');
 async function findSets(q) {
@@ -443,7 +546,7 @@ async function findSets(q) {
   return all.flat().filter(s => plain(`${s.name} ${s.id}`).includes(plain(q))).slice(0, 24);
 }
 async function runSearch(q) {
-  searchShow = 'all';
+  searchShow = 'all'; closeTa();
   view = { name: 'search', q, results: null, sets: [] }; window.scrollTo(0, 0); render();
   if ($('#q').value.trim() !== q) $('#q').value = q;   // only when it came from a button: rewriting it while typing ate a typed space
   const [r, sets] = await Promise.all([api.search(q).catch(() => []), findSets(q)]);
@@ -459,10 +562,6 @@ async function openSetResults(db, id) {
 }
 
 // Prices on search results: fetched in small batches (one request per card, cached for a day), shown as they arrive.
-const priceTag = c => {
-  const p = prices[`${c.db}:${c.id}`]; if (!p) return '…';
-  return [p.p != null && eur(p.p), p.rev && p.ph != null && `✨ ${eur(p.ph)}`].filter(Boolean).join(' · ') || 'no price';
-};
 async function loadResultPrices() {
   if (window.VIEWER) return;                        // the iPad shows no prices
   const v = view, todo = v.results.filter(c => !prices[`${c.db}:${c.id}`]);
@@ -471,7 +570,7 @@ async function loadResultPrices() {
     try { await loadPrices(chunk[0].db, chunk.map(c => c.id)); } catch { /* offline: leave "…" */ }
     chunk.forEach(c => { const k = `${c.db}:${c.id}`; prices[k] = prices[k] || { p: null, ph: null }; });
     if (view !== v) return;
-    document.querySelectorAll('[data-pr]').forEach(el => { const c = v.results.find(x => `${x.db}:${x.id}` === el.dataset.pr); if (c) el.textContent = priceTag(c); });
+    document.querySelectorAll('[data-pr]').forEach(el => { const c = v.results.find(x => `${x.db}:${x.id}` === el.dataset.pr); if (c) el.innerHTML = priceChips(c); });
   }
   if (view === v && ['dear', 'cheap'].includes(searchSort)) render();   // re-sort now that all prices are in
 }
@@ -495,35 +594,45 @@ function renderSearch() {
   const bySet = inSet ? { num: 'Card number' } : { new: 'Newest sets first', old: 'Oldest sets first' };
   const opts = window.VIEWER ? bySet : { ...bySet, dear: 'Price: high to low', cheap: 'Price: low to high' };   // the iPad has no prices
   const sort = opts[searchSort] ? searchSort : Object.keys(opts)[0];
-  const showBtns = `<div class="chips">${[['all', 'All'], ['mine', '⭐ Mine'], ['miss', '👻 Missing']].map(([k, l]) => `<button class="chip ${searchShow === k ? 'on' : ''}" data-sshow="${k}">${l}</button>`).join('')}<span class="sep"></span></div>`;
-  const sortSel = r?.length ? `${showBtns}<select id="sortBy">${Object.entries(opts).map(([k, l]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${l}</option>`).join('')}</select>` : '';
+  const nMine = r ? r.filter(ownsResult).length : 0, counts = r && { all: r.length, mine: nMine, miss: r.length - nMine };
+  const showBtns = showSeg('sshow', searchShow, { all: 'All', mine: '⭐ Mine', miss: '👻 Missing' }, counts);
+  const sortSel = r?.length ? showBtns + dropMenu('ssort', 'Sort', Object.entries(opts), sort, 'ssort') : '';
   const decked = r ? r.filter(onlyInDeck).length : 0;
-  const yours = r?.length ? ` · ${r.filter(ownsResult).length} yours${decked ? ` · ${decked} in a deck` : ''}` : '';
+  const yours = r?.length ? ` · <b class="yours">✓ ${nMine} yours</b>${decked ? ` · ${decked} in a deck` : ''}` : '';
+  const back = (attrs, title) => `<button class="pb ic back2" ${attrs} title="${esc(title)}">${ICON.back}</button>`;
   const shown = r && [...r].filter(SHOW_RESULT[searchShow]).sort(SORT_BY[sort]);
   seq = (shown || []).map(c => ({ k: `${c.db}:${c.id}` }));
   const none = r?.length && !shown.length ? `<p class="hint">${searchShow === 'mine' ? 'None of these are yours yet.' : 'You have all of these!'}</p>` : '';
   const dk = deckAdd && deckById(deckAdd);         // "＋ Add cards" from a deck: a bar says where the 🎴＋ buttons put them
-  const addBar = dk ? `<div class="addbar"><span>🎴 Adding cards to <b>${esc(dk.name)}</b>: search by name, then 🎴＋ under a card.</span><span class="grow"></span><button class="back" data-deck="${esc(dk.id)}">✓ Done</button></div>` : '';
+  const addBar = dk ? `<div class="addbar"><span>🎴 Adding cards to <b>${esc(dk.name)}</b>: search by name, then 🎴＋ on a card.</span><span class="grow"></span><button class="back" data-deck="${esc(dk.id)}">✓ Done</button></div>` : '';
   if (dk && !view.q && !inSet) { app.innerHTML = addBar + '<p class="hint">Type a card’s name in the search box at the top.</p>'; return; }
   if (inSet) {
     const key = `${esc(inSet.db)}:${esc(inSet.id)}`;
-    app.innerHTML = addBar + `<div class="top">${view.q ? `<button class="back" data-find="${esc(view.q)}">← “${esc(view.q)}”</button>` : '<button class="back" data-go="shelf">← Albums</button>'}
-      <h1>${esc(inSet.name || '…')}</h1><span class="cnt">${r ? r.length + ' cards' + yours : 'Loading…'}</span><span class="grow"></span>${sortSel}
-      ${window.VIEWER ? '' : `<button class="back" data-pack="${key}">📦 Add by number</button><button class="back" data-album="${key}">Open binder</button>`}</div>
-      <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none : ''}</div></div>`;
+    app.innerHTML = addBar + `<div class="top">${view.q ? back(`data-find="${esc(view.q)}"`, `Back to “${view.q}”`) : back('data-go="shelf"', 'Back to the albums')}
+      <div class="tt"><h1>${esc(inSet.name || '…')}</h1><div class="prog"><span>${r ? r.length + ' cards' + yours : 'Loading…'}</span></div></div><span class="grow"></span>${sortSel}
+      ${window.VIEWER ? '' : `<button class="pb" data-pack="${key}">📦 Add by number</button><button class="pb" data-album="${key}">📖 Open binder</button>`}</div>
+      <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none : skeleton(10)}</div></div>`;
     return;
   }
-  const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.official || s.total} cards</small></span></button>`;
+  const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.official || s.total} cards</small></span><span class="go3">›</span></button>`;
   const count = r ? [sets.length && `${sets.length} set${sets.length > 1 ? 's' : ''}`, `${r.length} cards`].filter(Boolean).join(' · ') + yours : 'Searching…';
-  app.innerHTML = addBar + `<div class="top"><button class="back" data-go="shelf">← Albums</button><h1>“${esc(view.q)}”</h1><span class="cnt">${count}</span><span class="grow"></span>${sortSel}</div>
+  app.innerHTML = addBar + `<div class="top">${back('data-go="shelf"', 'Back to the albums')}<div class="tt"><h1>“${esc(view.q)}”</h1><div class="prog"><span>${count}</span></div></div><span class="grow"></span>${sortSel}</div>
     ${sets.length ? `<div class="setlist">${sets.map(setBtn).join('')}</div>` : ''}
-    ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : ''}</div></div>`}`;
+    ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : skeleton(10)}</div></div>`}`;
 }
 // One search result: the card, its price (normal · ✨ holo) and the quick-add buttons.
 // The iPad: small pictures (an old iPad, up to 200 results) and no price or add buttons.
+// The add buttons lie over the card's picture and show when the mouse is on the card; the prices are small tags under it.
 const resultCard = (c, cap) => `<div class="res ${ownsResult(c) ? 'owned' : onlyInDeck(c) ? 'decked' : ''}">${pocket(c, copiesOf(c.db, c.id), c.n, { plain: true, own: ownsResult(c), away: onlyInDeck(c), q: window.VIEWER ? 'low' : 'high', cap })}
-  ${window.VIEWER ? '</div>' : `<div class="qa"><span class="pr" data-pr="${esc(c.db)}:${esc(c.id)}">${priceTag(c)}</span>
-    ${deckAdd ? `<button class="dq" data-dq="${esc(c.db)}:${esc(c.id)}" title="Add to ${esc(deckById(deckAdd)?.name)}">🎴＋</button>` : `<button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="normal" title="Add a copy">＋</button><button data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="reverse" title="Add a holo copy">✨</button>`}</div></div>`}`;
+  ${window.VIEWER ? '</div>' : `<div class="prow" data-pr="${esc(c.db)}:${esc(c.id)}">${priceChips(c)}</div><div class="qa">
+    ${deckAdd ? `<button class="dq" data-dq="${esc(c.db)}:${esc(c.id)}" title="Add to ${esc(deckById(deckAdd)?.name)}">🎴＋ ${esc(deckById(deckAdd)?.name)}</button>` : `<button class="a" data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="normal" title="Add a copy">${ICON.plus} Add</button><button class="h" data-qa="${esc(c.db)}:${esc(c.id)}" data-qv="reverse" title="Add a holo copy">✨ Holo</button>`}</div></div>`}`;
+// A search result's prices: normal (yellow from €5) and ✨ holo.
+const priceChips = c => {
+  const p = prices[`${c.db}:${c.id}`]; if (!p) return '<span class="pchip wait">…</span>';
+  const out = [p.p != null && `<span class="pchip ${p.p >= 5 ? 'dear' : ''}">${eur(p.p)}</span>`, p.rev && p.ph != null && `<span class="pchip h">✨ ${eur(p.ph)}</span>`].filter(Boolean);
+  return out.join('') || '<span class="pchip wait">no price</span>';
+};
+const skeleton = n => Array.from({ length: n }, () => '<div class="res skel"><div class="cd"><div class="pic"></div><div class="cap"></div></div></div>').join('');
 
 // ---------- the card window ----------
 let cur = null;
@@ -543,7 +652,7 @@ function cardNav() {
   const i = seqAt(); if (i < 0) return '';
   const nx = seq[i + 1] && seen[seq[i + 1].k];    // start loading the next card's sharp picture
   if (nx?.img) loadSharp({ ...nx, db: seq[i + 1].k.slice(0, 2) }, bigLang(seq[i + 1].k.slice(0, 2), nx.id));
-  return `<button class="cnav l" data-step="-1" ${i > 0 ? '' : 'disabled'}>‹</button><button class="cnav r" data-step="1" ${i < seq.length - 1 ? '' : 'disabled'}>›</button>`;
+  return `<button class="cnav l" data-step="-1" ${i > 0 ? '' : 'disabled'} title="Previous card">${ICON.l}</button><button class="cnav r" data-step="1" ${i < seq.length - 1 ? '' : 'disabled'} title="Next card">${ICON.r}</button>`;
 }
 let touchX = null;
 modal.addEventListener('touchstart', ev => { touchX = ev.touches[0].clientX; }, { passive: true });
@@ -585,6 +694,12 @@ document.addEventListener('mouseover', ev => {
   const t = ev.target.closest?.('[data-card]'), c = t && seen[t.dataset.card];
   if (c?.img) loadSharp({ ...c, db: t.dataset.card.slice(0, 2) }, bigLang(t.dataset.card.slice(0, 2), c.id));
 });
+// The card under the mouse tilts towards it and its glint follows (app.css: --rx, --ry, --gx on .cd:hover .pic).
+document.addEventListener('mousemove', ev => {
+  const p = ev.target.closest?.('.cd .pic'); if (!p) return;
+  const r = p.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+  p.style.setProperty('--ry', `${((x - .5) * 14).toFixed(1)}deg`); p.style.setProperty('--rx', `${((.5 - y) * 10).toFixed(1)}deg`); p.style.setProperty('--gx', `${Math.round(x * 100)}%`);
+});
 function drawCard() {
   const { db, card, detail } = cur, mine = col.copies.map((c, i) => ({ c, i })).filter(x => x.c.db === db && x.c.id === card.id);
   const vers = [['normal', 'Normal'], ...(!detail || detail.rev ? [['reverse', '✨ Shiny (reverse holo)']] : [])];
@@ -601,21 +716,38 @@ function drawCard() {
     modal.innerHTML = `${cardNav()}<div class="win only"><button class="close" data-close="1">✕</button><div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div></div>`;
     return modal.classList.add('on');
   }
-  modal.innerHTML = `${cardNav()}<div class="win"><button class="close" data-close="1">✕</button>
+  // Header: set logo and number, the name, tags (type, stage, rarity), the prices as two tiles; tinted in the card's type colour.
+  const al = col.albums.find(a => a.db === db && a.id === (detail?.set || card.set)) || setCache[`${db}:${detail?.set || card.set}`] || {};
+  const kind = detail?.types?.[0] || (detail?.cat === 'Trainer' ? 'Trainer' : null), tint = kind && TYPE_ICON[kind] ? TYPE_ICON[kind][1] : '#ffcb05';
+  const tags = [kind && TYPE_ICON[kind] && `<span><i class="ti" style="--t:${tint}">${typeSvg(kind, 14)}</i>${kind === 'Lightning' ? 'Electric' : kind}</span>`,
+    detail?.stage && `<span>${esc(detail.stage.replace(/(\D)(\d)/, '$1 $2'))}</span>`, detail?.cat === 'Energy' && '<span>Energy</span>',
+    detail?.rarity && detail.rarity !== 'None' && `<span><i class="rd" style="background:${rarityColor(detail.rarity)}"></i>${esc(detail.rarity)}</span>`].filter(Boolean).join('');
+  const p = prices[`${db}:${card.id}`], holo = !p || p.rev;
+  const tiles = `<div class="ptile"><small>Normal</small><b>${p ? eur(p.p) : '…'}</b></div>${holo ? `<div class="ptile h"><small>✨ Reverse holo</small><b>${p ? eur(p.ph) : '…'}</b></div>` : ''}`;
+  const ago = p?.at ? (Date.now() - p.at < DAY ? 'updated today' : `updated ${addedOn(p.at).replace(/ \d\d:\d\d$/, '')}`) : '';
+  // Each copy: flag, language, version and date, then where it is (📖 Binder | each deck), and a bin.
+  const whereSeg = (c, i) => decks.length > 3 ? where(c, i) : `<div class="seg3">${[null, ...decks].map(d => `<button class="${(d ? d.id : undefined) === c.deck ? 'on' : ''}" data-mv="${i}" data-to="${d ? esc(d.id) : ''}">${d ? '🎴 ' + esc(d.name) : '📖 Binder'}</button>`).join('')}</div>`;
+  const copyRow = ({ c, i }) => `<div class="copy2"><span class="fl">${FLAG[c.lang] || c.lang}</span><div class="g"><b>${LANG_NAME[c.lang] || c.lang}</b><small>${c.ver === 'normal' ? 'Normal' : '✨ Reverse holo'}${c.at ? ' · added ' + addedOn(c.at).replace(/ \d\d:\d\d$/, '') : ''}</small></div>
+    ${decks.length ? whereSeg(c, i) : ''}<button class="del" data-rm="${i}" title="Remove this copy">${ICON.trash}</button></div>`;
+  const vprice = v => !p ? '' : v === 'normal' ? eur(p.p) : eur(p.ph);
+  modal.innerHTML = `${cardNav()}<div class="win card" style="--tint:${tint}"><button class="close" data-close="1">${ICON.x}</button>
     <div class="big">${bigPic(card, mine[0]?.c.lang || pick.lang[db])}</div>
-    <div style="flex:1"><h3>${esc(card.name)}</h3>
-      <div class="meta">${esc(setName)}${setName ? ' · ' : ''}No. ${esc(card.n)}${detail?.rarity ? ' · ' + esc(detail.rarity) : ''}</div>
-      <div class="price">${priceTag({ db, id: card.id })}</div>
-      ${mine.length ? `<div class="q">${decks.length ? 'Where are they?' : 'In the binder'} (${mine.length})</div>` + mine.map(({ c, i }) => `<div class="copy">${FLAG[c.lang] || c.lang} ${c.ver === 'normal' ? 'Normal' : '✨ Shiny'}<span class="sp"></span>${decks.length ? where(c, i) : ''}<button data-rm="${i}">remove</button></div>`).join('') : ''}
-      ${wanting.map(d => `<div class="copy want">🎴 ${esc(d.name)} still needs ${wantOf(d, db, card.id)}<span class="sp"></span><button class="pm" data-wq="${esc(d.id)}" data-n="-1" title="One less">−</button><button class="pm" data-wq="${esc(d.id)}" data-n="1" title="One more">＋</button></div>`).join('')}
-      <div class="q">${mine.length ? 'Got another one?' : 'Which one do you have?'}</div>
-      <div class="pick">${LANGS[db].map(l => `<button class="${l === pick.lang[db] ? 'on' : ''}" data-lang="${l}">${FLAG[l]}</button>`).join('')}</div>
-      <div class="pick v" style="margin-top:6px">${vers.map(([v, l]) => `<button class="${v === pick.ver ? 'on' : ''}" data-ver="${v}">${l}</button>`).join('')}</div>
-      ${dests.length > 1 ? `<div class="pick v" style="margin-top:6px">${dests.map(d => `<button class="${(d ? d.id : '') === pick.dest ? 'on' : ''} ${d ? 'dk' : ''}" data-dest="${d ? esc(d.id) : ''}">${d ? '🎴 ' + esc(d.name) : '📖 Binder'}</button>`).join('')}</div>` : ''}
-      <button class="go" data-stick="1">${destDeck ? `🎴 Put it in ${esc(destDeck.name)}` : mine.some(x => !x.c.deck) ? '＋ Add another copy' : '⭐ Put it in the binder'}</button>
+    <div class="info">
+      <div class="eb">${al.logo ? `<img src="${al.logo}.png" alt="">` : ''}${esc(setName)}${setName ? ' · ' : ''}No. ${esc(card.n)}${al.official ? ` / ${al.official}` : ''}</div>
+      <h3>${esc(card.name)}</h3>${tags ? `<div class="tags">${tags}</div>` : ''}
+      <div class="ptiles">${tiles}</div><div class="src">Cardmarket trend price${ago ? ' · ' + ago : ''}</div>
+      ${mine.length ? `<h5>${decks.length ? 'Where are they?' : 'In the binder'} · ${mine.length}</h5>` + mine.map(copyRow).join('') : ''}
+      ${wanting.map(d => `<div class="copy2 want"><span class="fl">🎴</span><div class="g"><b>${esc(d.name)}</b><small>still needs ${wantOf(d, db, card.id)}</small></div><button class="pm" data-wq="${esc(d.id)}" data-n="-1" title="One less">−</button><button class="pm" data-wq="${esc(d.id)}" data-n="1" title="One more">＋</button></div>`).join('')}
+      <h5>${mine.length ? 'Got another one?' : 'Which one do you have?'}</h5>
+      <div class="langs">${LANGS[db].map(l => `<button class="${l === pick.lang[db] ? 'on' : ''}" data-lang="${l}"><i>${FLAG[l]}</i>${LANG_NAME[l]}</button>`).join('')}</div>
+      <div class="vers">${vers.map(([v, l]) => `<button class="${v === pick.ver ? 'on' : ''}" data-ver="${v}">${l}<small>${vprice(v)}</small></button>`).join('')}</div>
+      ${dests.length > 1 ? `<div class="seg3 dests">${dests.map(d => `<button class="${(d ? d.id : '') === pick.dest ? 'on' : ''}" data-dest="${d ? esc(d.id) : ''}">${d ? '🎴 ' + esc(d.name) : '📖 Binder'}</button>`).join('')}</div>` : ''}
+      <button class="go2" data-stick="1">${destDeck ? `🎴 Put it in ${esc(destDeck.name)}` : mine.some(x => !x.c.deck) ? `${ICON.plus} Add another copy` : '⭐ Put it in the binder'}</button>
     </div></div>`;
   modal.classList.add('on');
 }
+const LANG_NAME = { en: 'English', it: 'Italiano', es: 'Español', pt: 'Português', fr: 'Français', de: 'Deutsch', ja: '日本語' };
+const rarityColor = r => ['#9aa7b4', '#9aa7b4', '#3ccf6e', '#3d9be9', '#5fc6e8', '#c766c9', '#ffcb05', '#ff5fa2'][rarityRank(r)];
 // Adds one physical card to the collection (and its set to the shelf if it isn't there yet).
 async function addCopy(db, id, lang, ver, detail, later, deck) {   // later: the caller saves once at the end; deck: a deck's id
   const d = detail || await api.card(db, id), set = await getSet(db, d.set);
@@ -629,15 +761,18 @@ async function addCopy(db, id, lang, ver, detail, later, deck) {   // later: the
 }
 const noNet = () => alert("Couldn't reach the card database, so the card was not added. Check the internet connection.");
 async function stick() {
-  try { await addCopy(cur.db, cur.card.id, pick.lang[cur.db], pick.ver, cur.detail, false, deckById(pick.dest) ? pick.dest : null); } catch { return noNet(); }
+  const deck = deckById(pick.dest) ? pick.dest : null;
+  let d; try { d = await addCopy(cur.db, cur.card.id, pick.lang[cur.db], pick.ver, cur.detail, false, deck); } catch { return noNet(); }
+  const copy = col.copies[col.copies.length - 1];
+  if (deck) toast(`🎴 ${d.name} went into ${deckById(deck).name}`); else addedNote(d, copy);
   delete view.shop; await render(); drawCard();   // the shopping list is worked out again without that card
 }
-// The "+ Add" / "+ ✨ Holo" buttons under a search result: an English copy, without opening the card window.
+// The "+ Add" / "✨ Holo" buttons on a search result: an English copy, without opening the card window.
 async function quickAdd(db, id, ver, btn) {   // international cards as English, Japanese as Japanese
   btn.disabled = true;
   let d; try { d = await addCopy(db, id, db === 'ja' ? 'ja' : 'en', ver); } catch { btn.disabled = false; return noNet(); }
+  addedNote(d, col.copies[col.copies.length - 1]);
   await render();
-  toast(`${ver === 'normal' ? 'Added' : '✨ Added holo'}: ${d.name}`);
 }
 
 // "📦 Add by number" (on a set picked in the search): type the numbers printed on the cards, add them all at once.
@@ -709,11 +844,36 @@ async function addPack() {
   toast(`⭐ ${done} card${done > 1 ? 's' : ''} added`);
 }
 
-let toastTimer;
-function toast(text) {
+// A short note at the bottom. o.img: the card's picture with a green ✓; o.sub: a second line; o.undo: an "Undo" button.
+let toastTimer, undoFn = null;
+function toast(text, o = {}) {
   let el = $('#toast'); if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.append(el); }
-  el.textContent = text; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 1800);
+  undoFn = o.undo || null;
+  el.innerHTML = `${o.img ? `<img src="${o.img}" alt=""><span class="ok">✓</span>` : ''}<div>${esc(text)}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</div>${o.undo ? '<button class="undo" data-undo="1">Undo</button>' : ''}`;
+  el.className = o.img ? 'rich' : ''; void el.offsetWidth; el.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.classList.remove('on'); undoFn = null; }, o.undo ? 5000 : 2200);
 }
+// After adding a card to the binder: its picture, the album's new count and an Undo that takes that copy out again.
+function addedNote(d, copy) {
+  const a = col.albums.find(x => x.db === copy.db && x.id === copy.set);
+  toast(`${d.name} added${copy.ver !== 'normal' ? ' (✨ holo)' : ''}`, { img: d.img ? picSrc(d, copy.lang) : null,
+    sub: a ? `${a.name}${copy.main ? ` · now ${albumHave(a)} of ${a.official} found` : ''}` : '',
+    undo: async () => { const i = col.copies.indexOf(copy); if (i < 0) return; col.copies.splice(i, 1); await save(); delete view.shop; await render(); if (modal.classList.contains('on') && cur) drawCard(); toast(`${d.name} taken out again`); } });
+  fresh.add(`${copy.db}:${copy.id}`); setTimeout(() => fresh.clear(), 1500);
+}
+const fresh = new Set();                            // cards just added: their pocket drops in with a sparkle (.cd.fresh)
+// Numbers that changed since the screen was last drawn (found counts, 60/60, € value) count up to the new value.
+const lastNum = {};
+function countUp() {
+  document.querySelectorAll('[data-count]').forEach(el => {
+    const k = el.dataset.count, to = +el.dataset.to, from = lastNum[k]; lastNum[k] = to;
+    if (from == null || from === to || isNaN(to)) return;
+    const fmt = el.dataset.eur ? eur : v => String(Math.round(v)), t0 = performance.now();
+    const step = now => { const f = Math.min(1, (now - t0) / 700); el.textContent = fmt(from + (to - from) * (1 - Math.pow(1 - f, 3))); if (f < 1) requestAnimationFrame(step); };
+    el.textContent = fmt(from); requestAnimationFrame(step);
+  });
+}
+const counted = (k, v, text) => `<b class="cnum" data-count="${esc(k)}" data-to="${v}">${text == null ? v : text}</b>`;
 
 // ---------- settings: background picture ----------
 // Official artwork in app/img, over a colour that suits it. Remembered on this Mac (not in the collection).
@@ -802,7 +962,7 @@ function collectionRows() {
 // When a card was added (the newest copy of it), e.g. "5 Dec 14:32"; the year only when it isn't this year.
 const addedOn = t => !t ? '' : new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
   ...(new Date(t).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }).replace(',', '');
-const verName = v => v === 'normal' ? 'Normal' : '✨ Reverse holo';
+const rarityPill = r => r && r !== 'None' ? `<span class="rpill"><i style="background:${rarityColor(r)}"></i>${esc(r)}</span>` : '<span class="muted">–</span>';
 
 // Prices tables: click a header to sort by it, again to flip (d: 1 low to high / A–Z, -1 the other way).
 // One sort per tab, kept in localStorage. Columns: key, header, value, 'r' for number columns (right-aligned, high first).
@@ -836,14 +996,14 @@ let pfind = '';
 const pmatch = name => !pfind.trim() || plain(name || '').includes(plain(pfind.trim()));
 const noMatch = () => `<div class="empty">No card called “${esc(pfind.trim())}” here.</div>`;
 function drawParent(loading) {
-  const rows = collectionRows(), total = rows.reduce((s, r) => s + r.tot, 0), top = rows[0];
+  const rows = collectionRows(), total = rows.reduce((s, r) => s + r.tot, 0);
   const typing = document.activeElement?.id === 'pfind', at = typing && document.activeElement.selectionStart;   // keep typing in the box across redraws
   let body;
   if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
   else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') body = `<table>${priceHead('coll')}
-    ${sortPriceRows('coll', rows.filter(r => pmatch(r.c.name))).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td>${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${esc(r.c.rarity || '')}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${verName(r.c.ver)}</td>
-      <td class="r muted">${addedOn(r.at)}</td><td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
+    ${sortPriceRows('coll', rows.filter(r => pmatch(r.c.name))).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td class="muted">${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${rarityPill(r.c.rarity)}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${r.c.ver === 'normal' ? '<span class="muted">Normal</span>' : '<span class="vpill">✨ Reverse holo</span>'}</td>
+      <td class="r muted">${addedOn(r.at)}</td><td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r tot"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
   else {
     const s = view.shop;
     if (!s?.rows) body = `<div class="empty">Getting prices for the missing cards…</div>`;
@@ -856,13 +1016,18 @@ function drawParent(loading) {
         ${cheap.length} cards under €0.50 each: <b>${eur(sum(cheap))}</b> · ${mid.length} cards from €0.50 to €3: <b>${eur(sum(mid))}</b> · ${dear.length} cards over €3: <b>${eur(sum(dear))}</b><br>
         <span class="muted">Cardmarket trend prices, without postage; totals and order use the normal version. Sorted by price (cheapest first), the running total shows how far a budget goes.</span></div>
         ${s.rows.some(c => pmatch(c.name)) ? '' : noMatch()}<table>${priceHead('shop', '<th class="r">Running total</th>')}
-        ${sortPriceRows('shop', s.rows.filter(c => pmatch(c.name))).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b>${c.qty > 1 ? ` ×${c.qty}` : ''}</td><td>${esc(c.n)}</td><td>${esc(c.rarity || '')}</td><td class="r">${eur(c.p)}</td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
+        ${sortPriceRows('shop', s.rows.filter(c => pmatch(c.name))).map(c => { run += c.p || 0; return `<tr ${cardRow(c)}><td>${pic(c)}</td><td><b>${esc(c.name)}</b>${c.qty > 1 ? ` ×${c.qty}` : ''}</td><td>${esc(c.n)}</td><td>${rarityPill(c.rarity)}</td><td class="r tot"><b>${eur(c.p)}</b></td><td class="r">${c.ph == null ? '' : eur(c.ph)}</td><td class="r muted">${eur(run)}</td></tr>`; }).join('')}</table>`;
     }
   }
-  app.innerHTML = `<div class="parentv"><h2>Collection overview <span>${loading ? 'Updating prices…' : 'Cardmarket trend prices, refreshed daily'}</span><button data-export="1">Export to spreadsheet</button></h2>
-    <div class="tiles"><div class="tile"><b>${col.copies.length}</b><span>cards in total</span></div><div class="tile"><b>${new Set(col.copies.map(c => c.db + c.id)).size}</b><span>different cards</span></div>
-      <div class="tile"><b>${loading ? '…' : eur(total)}</b><span>estimated value</span></div><div class="tile"><b>${loading || !top ? '…' : eur(top.each)}</b><span>most valuable${top && !loading ? ': ' + esc(top.c.name) + ' ' + (FLAG[top.c.lang] || '') : ''}</span></div></div>
-    <div class="ptabs"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button>
+  // The most valuable card by its price each (the table's default order is by total).
+  const best = rows.filter(r => r.each != null).sort((a, b) => b.each - a.each)[0];
+  const ndiff = new Set(col.copies.map(c => c.db + c.id)).size;
+  app.innerHTML = `<div class="parentv"><h2>Collection overview <span>${loading ? '<i class="spin"></i>Updating prices…' : 'Cardmarket trend prices, refreshed daily'}</span><button data-export="1">Export to spreadsheet</button></h2>
+    <div class="tiles"><div class="tile"><span class="ic">🃏</span><div>${counted('p:cards', col.copies.length)}<span>cards in total</span></div></div>
+      <div class="tile"><span class="ic">✦</span><div>${counted('p:diff', ndiff)}<span>different cards</span></div></div>
+      <div class="tile val"><span class="ic">€</span><div>${loading ? '<b>…</b>' : `<b data-count="p:total" data-to="${total}" data-eur="1">${eur(total)}</b>`}<span>estimated value</span></div></div>
+      <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>
+    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Shopping list</button></div>
       ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum">${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
       <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
@@ -881,22 +1046,34 @@ function render() {
   const n = view.name;
   $('#bKid').classList.toggle('on', n !== 'parent'); $('#bPar').classList.toggle('on', n === 'parent');
   document.body.className = n === 'parent' ? 'parent' : 'kid';
-  return n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent()
+  const nc = mineCount(), nd = col.decks.length;
+  $('#brandSub').textContent = nc ? `${nc} card${nc > 1 ? 's' : ''}${nd ? ` · ${nd} deck${nd > 1 ? 's' : ''}` : ''}` : '';
+  const r = n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent()
     : n === 'deck' ? renderDeck() : renderMine();
+  Promise.resolve(r).then(countUp);
+  return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
+  if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
+  if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
   if (!t) { if (ev.target === modal) modal.classList.remove('on'); return; }
   const d = t.dataset;
-  if (d.go) go({ name: d.go });
+  if (d.ta) pickTa(d.ta);
+  else if (d.undo) { const f = undoFn; undoFn = null; $('#toast')?.classList.remove('on'); if (f) f(); }
+  else if (d.go) go({ name: d.go });
   else if (d.album) go({ name: 'album', db: d.album.slice(0, 2), id: d.album.slice(3), page: 0 });
   else if (d.new) openPicker();
   else if (d.card) openCard(d.card.slice(0, 2), d.card.slice(3));
   else if (d.dex) openDex(+d.dex);
   else if (d.step) stepCard(+d.step);
   else if (d.find) runSearch(d.find);
-  else if (d.pg) { view.page += +d.pg; render(); }
+  else if (d.pg) { view.page += +d.pg; turn = +d.pg; render(); }
+  else if (d.pgto) { turn = +d.pgto - view.page; view.page = +d.pgto; render(); }
+  else if (d.track) { const r = t.getBoundingClientRect(), p = Math.floor((ev.clientX - r.left) / r.width * +d.track); turn = p - view.page; view.page = p; render(); }
+  else if (d.menu) { menuOpen = menuOpen === d.menu ? null : d.menu; typeOpen = false; render(); }
+  else if (d.ssort) { searchSort = d.ssort; menuOpen = null; render(); }
   else if (d.close) modal.classList.remove('on');
   else if (d.lang) { pick.lang[cur.db] = d.lang; drawCard(); }
   else if (d.ver) { pick.ver = d.ver; drawCard(); }
@@ -911,9 +1088,9 @@ document.addEventListener('click', ev => {
   else if (d.show) setShow(d.show);
   else if (d.sshow) { searchShow = d.sshow; render(); }
   else if (d.psort) setPriceSort(d.psort);
-  else if (d.sort) setSort(d.sort);
+  else if (d.sort) { menuOpen = null; setSort(d.sort); }
   else if ('type' in d) setType(d.type);
-  else if (d.typepop) { typeOpen = !typeOpen; render(); }
+  else if (d.typepop) { typeOpen = !typeOpen; menuOpen = null; render(); }
   else if (d.fold) setFold(d.fold);
   else if (d.settings) openSettings();
   else if (d.bg) { localStorage.bg = d.bg; applyBg(); openSettings(); }
@@ -932,7 +1109,7 @@ document.addEventListener('click', ev => {
   else if (d.deckshop) go({ name: 'parent', tab: 'shop', album: `deck:${d.deckshop}` });
   else if (d.dq) addToDeck(d.dq.slice(0, 2), d.dq.slice(3));
   else if (d.dtake || d.dwant) deckTake(!!d.dtake);
-  else if ('mv' in d) moveCopy(+d.mv, null);
+  else if ('mv' in d) moveCopy(+d.mv, d.to || null);
   else if (d.wq) { addWant(deckById(d.wq), cur.card, +d.n); deckChanged(); }
   else if ('dest' in d) { pick.dest = d.dest; drawCard(); }
   else if (d.en) setEnergy(d.en, +d.n);
@@ -940,15 +1117,15 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('change', ev => {
   if (ev.target.id === 'shopAlbum') { view.album = ev.target.value; render(); }
-  if (ev.target.id === 'sortBy') { searchSort = ev.target.value; render(); }
   if (ev.target.classList.contains('mv')) moveCopy(+ev.target.dataset.i, ev.target.value); });
 document.addEventListener('input', ev => { if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); } });
 document.addEventListener('keydown', ev => {
+  if (ev.metaKey && ev.key === 'k') { ev.preventDefault(); modal.classList.remove('on'); $('#q').focus(); $('#q').select(); return; }   // ⌘K: search from anywhere
   if (ev.key === 'Escape') modal.classList.remove('on');
   if (ev.key === 'Enter' && ev.target.id === 'deckName') return deckSave(modal.querySelector('[data-decksave]').dataset.decksave);
   if (modal.classList.contains('on') && modal.querySelector('.cnav') && ev.target.tagName !== 'INPUT' && ['ArrowRight', 'ArrowLeft'].includes(ev.key)) return stepCard(ev.key === 'ArrowRight' ? 1 : -1);
   if (modal.classList.contains('on') || ev.target.tagName === 'INPUT' || !['album', 'mine', 'dex'].includes(view.name)) return;
-  if (ev.key === 'ArrowRight') { view.page++; render(); } else if (ev.key === 'ArrowLeft') { view.page--; render(); }
+  if (ev.key === 'ArrowRight') { view.page++; turn = 1; render(); } else if (ev.key === 'ArrowLeft') { view.page--; turn = -1; render(); }
 });
 
 // Fetches the pictures of every pocket in his albums in the background, so the binders open without waiting.

@@ -10,17 +10,17 @@
 <meta name="apple-mobile-web-app-title" content="Card Album">
 <link rel="apple-touch-icon" href="img/pikachu.png">
 <title>Card Album</title>
-<link rel="stylesheet" href="app.css?v=c581f80c">
-<link rel="stylesheet" href="ipad.css?v=31427505">
+<link rel="stylesheet" href="app.css?v=fdb9bc15">
+<link rel="stylesheet" href="ipad.css?v=fa508a2d">
 </head>
 <body class="kid">
 <div id="bg"></div>
 <header>
-  <button class="brand" data-go="albums"><span class="badge"><img src="img/pikachu.png" alt=""></span>Card Album</button>
+  <button class="brand" data-go="albums"><span class="badge"><img src="img/pikachu.png" alt=""></span><span class="wm">Card Album<small id="brandSub"></small></span></button>
   <div class="sp"></div>
-  <label class="search"><svg viewBox="0 0 20 20" width="16" height="16"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><input type="search" id="q" placeholder="Find a card or set…"></label>
-  <div class="seg"><button id="bKid" data-go="albums">Albums</button><button id="bPar" data-go="parent">Prices</button></div>
-  <button class="gear" data-settings="1" title="Settings">⚙︎</button>
+  <label class="search"><svg viewBox="0 0 20 20" width="18" height="18"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M13 13l5 5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><input type="search" id="q" placeholder="Search cards, sets or Pokémon…" autocomplete="off" spellcheck="false"><kbd>⌘K</kbd></label>
+  <div class="seg"><button id="bKid" data-go="albums"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v16h5.5c.8 0 1.5-.7 1.5-1.5z"/></svg>Albums</button><button id="bPar" data-go="parent"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2"><ellipse cx="9" cy="7" rx="6" ry="3"/><path d="M3 7v5c0 1.7 2.7 3 6 3s6-1.3 6-3V7"/><path d="M9 15v2c0 1.7 2.7 3 6 3s6-1.3 6-3v-5c0-1.6-2.4-2.9-5.5-3"/></svg>Prices</button></div>
+  <button class="gear" data-settings="1" title="Settings"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
 </header>
 <main id="app"></main>
 <div id="modal"></div>
@@ -28,6 +28,6 @@
 <script src="data.js?v=0e4f5805"></script>
 <script src="pictures.js?v=cce5d661"></script>
 <script src="ipad.js?v=a41f3cab"></script>
-<script src="app.js?v=17ef2b34"></script>
+<script src="app.js?v=a50a6d70"></script>
 </body>
 </html>
