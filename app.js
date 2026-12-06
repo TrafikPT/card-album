@@ -633,11 +633,11 @@ function renderSearch() {
       <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none : skeleton(10)}</div></div>`;
     return;
   }
-  const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.official || s.total} cards</small></span><span class="go3">›</span></button>`;
+  const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.year ? s.year + ' · ' : ''}${s.official || s.total} cards</small></span><span class="go3">›</span></button>`;
   const count = r ? [sets.length && `${sets.length} set${sets.length > 1 ? 's' : ''}`, `${r.length} cards`].filter(Boolean).join(' · ') + yours : 'Searching…';
   app.innerHTML = addBar + `<div class="top">${back('data-go="shelf"', 'Back to the albums')}<div class="tt"><h1>“${esc(view.q)}”</h1><div class="prog"><span>${count}</span></div></div><span class="grow"></span>${sortSel}</div>
     ${sets.length ? `<div class="setlist">${sets.map(setBtn).join('')}</div>` : ''}
-    ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : skeleton(10)}</div></div>`}`;
+    ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}${c.year ? ' · ' + c.year : ''}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : skeleton(10)}</div></div>`}`;
 }
 // One search result: the card, its price (normal · ✨ holo) and the quick-add buttons.
 // The iPad: small pictures (an old iPad, up to 200 results) and no price or add buttons.

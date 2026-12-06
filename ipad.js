@@ -18,12 +18,18 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
   var get = function (url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); }); };
   var withImg = function (db, c) { var x = EXTRA[db + ':' + c.id]; return x ? Object.assign({}, c, { img: x }) : c; };
   var setLists = {};
+  function setYears() {                              // like main.js: the sets list has no dates, GraphQL has them all
+    return fetch(API + '/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '{ sets { id releaseDate } }' }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { var y = {}; j.data.sets.forEach(function (s) { if (s.releaseDate) y[s.id] = +s.releaseDate.slice(0, 4); }); return y; })
+      .catch(function () { return {}; });
+  }
   function sets(db) {                                // newest first, without TCG Pocket (the mobile game)
     if (!setLists[db]) {
-      setLists[db] = Promise.all([get(API + '/' + db + '/sets'), db === 'en' ? get(API + '/en/series/tcgp').then(function (s) { return s.sets.map(function (x) { return x.id; }); }) : []])
+      setLists[db] = Promise.all([get(API + '/' + db + '/sets'), db === 'en' ? get(API + '/en/series/tcgp').then(function (s) { return s.sets.map(function (x) { return x.id; }); }) : [], db === 'en' ? setYears() : {}])
         .then(function (r) {
           return r[0].filter(function (s) { return r[1].indexOf(s.id) < 0; })
-            .map(function (s) { return { id: s.id, name: s.name, logo: logoOf(db, s), symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official }; }).reverse();
+            .map(function (s) { return { id: s.id, name: s.name, logo: logoOf(db, s), symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official, year: r[2][s.id] || null }; }).reverse();
         })
         .catch(function (e) { delete setLists[db]; throw e; });
     }
@@ -47,11 +53,11 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
     sets: sets,
     search: function (q) {                           // international cards by name, newest sets first (Japanese ones by their set)
       return Promise.all([get(API + '/en/cards?name=' + encodeURIComponent(q)), sets('en')]).then(function (r) {
-        var names = {}, order = {};
-        r[1].forEach(function (s, i) { names[s.id] = s.name; order[s.id] = i; });
+        var names = {}, order = {}, years = {};
+        r[1].forEach(function (s, i) { names[s.id] = s.name; order[s.id] = i; years[s.id] = s.year; });
         return r[0].map(function (c) {
           var set = c.id.slice(0, c.id.lastIndexOf('-'));
-          return withImg('en', { id: c.id, n: c.localId, name: c.name, img: c.image || null, set: set, setName: names[set], rank: order[set] });
+          return withImg('en', { id: c.id, n: c.localId, name: c.name, img: c.image || null, set: set, setName: names[set], year: years[set], rank: order[set] });
         }).filter(function (c) { return c.setName; }).sort(function (a, b) { return a.rank - b.rank; }).slice(0, 200);
       });
     },
