@@ -289,7 +289,7 @@ function renderMine() {
 // A Pokémon he has a card of shows his rarest card of it (×N for all his cards of it); a missing one its faded artwork.
 const DEX = window.DEX || [];
 const DEX_ART = n => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${n}.png`;
-const dexOf = c => c.dex || (info[`${c.db}:${c.id}`] || {}).dex || [];
+const dexOf = c => c.dex?.length ? c.dex : (info[`${c.db}:${c.id}`] || {}).dex || [];
 // His different cards of each Pokémon (by number), rarest first, then newest. A card with two Pokémon is under both.
 // Only the binder's copies; inDecks: only the copies in decks instead.
 function dexCards(inDecks) {
@@ -309,7 +309,7 @@ function renderDex() {
   // Older cards saved without their Pokédex number, and every card when types are picked: details looked up once.
   // Cards bought but not given yet (with the switch on): their Pokémon's empty pocket gets the small dot, so their details are needed too.
   const pend = pendDots() ? col.pending || [] : [];
-  const waiting = [...new Set([...col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex || typeSel.size)),
+  const waiting = [...new Set([...col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex?.length || typeSel.size)),
     ...pend.filter(p => !info[`${p.db}:${p.id}`])].map(c => `${c.db}:${c.id}`))];
   const pendDex = new Set([].concat(...pend.map(p => info[`${p.db}:${p.id}`]?.dex || [])));
   if (waiting.length) {
