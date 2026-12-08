@@ -53,3 +53,5 @@ main { padding: 10px 12px 12px; }
 /* The card window: only the big picture. */
 .win.only { width: auto; padding: 16px; }
 .win.only .big { width: min(420px, 60vh); }
+.cd .fav { top: 5px; right: 5px; width: 30px; height: 30px; }
+.cd .fav svg { width: 17px; height: 17px; }
