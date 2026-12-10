@@ -1284,6 +1284,10 @@ function goalBody() {
   const logo = (id, cls) => S[id].logo ? `<img class="${cls}" src="${S[id].logo}.png" alt="">` : '';
   const art = n => `<button class="gp" data-shop="${n}"><span class="no">#${n}</span><span class="gpg">p${Math.ceil(n / 12)}</span><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="">
     <b>${esc(DEX[n - 1])}</b><small>${away[n] ? '🎴 in a deck · ' : ''}${goal.cheap[n] ? 'from ' + eur(goal.cheap[n].p) : n in goal.cheap ? 'no price' : '…'}</small></button>`;
+  // No set picked: each pocket shows the Pokémon's cheapest card, with its set's name (asked for on 2026-12-10).
+  const cheapest = n => { const c = goal.cheap[n];
+    return `<button class="gp card" data-shop="${n}"><img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">
+      <span class="tag two"><span>#${n} · ${esc(c.n)}</span><b>${eur(c.p)}</b><i>${esc(c.setName || (S[c.set] || {}).name || '')}</i></span></button>`; };
   const card = n => {
     const l = goalCards(n, sel), p = c => window.VIEWER ? (window.GOAL_P || {})[c.id] : (prices[`en:${c.id}`] || {}).p, c = [...l].sort((a, b) => (p(a) == null ? 1e9 : p(a)) - (p(b) == null ? 1e9 : p(b)))[0];
     return `<button class="gp card" data-shop="${n}">${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : `<img class="art" src="${onDisk(DEX_ART(n))}" alt="">`}
@@ -1295,7 +1299,7 @@ function goalBody() {
         <select id="goalMax">${GOALS.filter(g => g <= DEX.length).map(g => `<option value="${g}" ${g === max ? 'selected' : ''}>Goal: ${g}</option>`).join('')}</select></span></div>
     ${ranked.length ? `<div class="gchips"><span class="muted">Newest sets with them:</span>${ranked.slice(0, 10).map(id => `<button class="${id === sel ? 'on' : ''}" data-goalset="${esc(id)}">${logo(id, '')}${setName(id)}<em>${per[id].size}</em></button>`).join('')}</div>` : ''}
     ${!all.length ? `<div class="empty">He has a card of every Pokémon from #1 to #${max}. Pick a bigger goal above.</div>` : !miss.length ? noMatch()
-      : `<div class="ggrid">${miss.map(n => !sel ? art(n) : per[sel].has(n) ? card(n) : art(n).replace('class="gp"', 'class="gp dim"')).join('')}</div>`}`;
+      : `<div class="ggrid">${miss.map(n => !sel ? (goal.cheap[n] && goal.cheap[n].img ? cheapest(n) : art(n)) : per[sel].has(n) ? card(n) : art(n).replace('class="gp"', 'class="gp dim"')).join('')}</div>`}`;
 }
 
 // Prices → "📬 To give": cards from Cardmarket orders not given to him yet, one group per order. Tick cards (or "Give all" of
