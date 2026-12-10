@@ -1249,7 +1249,7 @@ async function goalLoad(t) {
     const ids = [...new Set(col.copies.filter(c => c.db === db && !(c.dex && c.dex.length) && !info[`${db}:${c.id}`]).map(c => c.id))];
     if (ids.length) try { await loadInfo(db, ids); } catch { /* offline */ }
   }
-  if (!goal.sets) { goal.sets = {}; (await api.sets('en').catch(() => [])).forEach(s => { goal.sets[s.id] = s; }); }
+  if (!goal.sets) { goal.sets = {}; goal.rank = {}; (await api.sets('en').catch(() => [])).forEach((s, i) => { goal.sets[s.id] = s; goal.rank[s.id] = i; }); }   // the list comes newest first
   if (t !== tick) return;
   goalDraw();
   const todo = goalMiss().filter(n => !goal.lists[n] || !(n in goal.cheap));
@@ -1278,7 +1278,7 @@ function goalBody() {
   const max = goalMax(), all = goalMiss(), miss = all.filter(n => pmatch(DEX[n - 1])), away = dexCards(true);
   const full = []; for (let p = 1; (p - 1) * 12 < max; p++) if (!all.some(n => n > (p - 1) * 12 && n <= p * 12)) full.push(p);
   const per = {}; all.forEach(n => (goal.lists[n] || []).forEach(c => { if (goal.sets[c.set]) (per[c.set] = per[c.set] || new Set()).add(n); }));
-  const ranked = Object.keys(per).sort((a, b) => per[b].size - per[a].size || (goal.sets[b].year || 0) - (goal.sets[a].year || 0));
+  const ranked = Object.keys(per).sort((a, b) => goal.rank[a] - goal.rank[b]);   // by release date, newest first (asked for on 2026-12-10)
   const sel = per[goal.set] ? goal.set : '', S = goal.sets, waiting = all.filter(n => !goal.lists[n]).length;
   const setName = id => `${esc(S[id].name)}${S[id].year ? ' · ' + S[id].year : ''}`;
   const logo = (id, cls) => S[id].logo ? `<img class="${cls}" src="${S[id].logo}.png" alt="">` : '';
@@ -1293,7 +1293,7 @@ function goalBody() {
       <div><h3>${max - all.length} of ${max} · ${all.length ? `${all.length} still to find` : 'all found! 🎉'}</h3><span class="muted">Counts his binder plus everything bought (📬 To give, arrived or on the way).${full.length ? ` Full pages: ${spans(full)}.` : ''}${waiting ? ` Looking up their cards: ${all.length - waiting} of ${all.length}…` : ''}</span></div>
       <span class="gsel">${sel ? `<button class="pb" data-goalset="">✕ All sets</button>` : ''}<select id="goalSet"><option value="">${ranked.length ? 'Which set has them? ▾' : 'All sets'}</option>${ranked.map(id => `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${setName(id)} (${per[id].size})</option>`).join('')}</select>
         <select id="goalMax">${GOALS.filter(g => g <= DEX.length).map(g => `<option value="${g}" ${g === max ? 'selected' : ''}>Goal: ${g}</option>`).join('')}</select></span></div>
-    ${ranked.length ? `<div class="gchips"><span class="muted">Sets with the most of them:</span>${ranked.slice(0, 10).map(id => `<button class="${id === sel ? 'on' : ''}" data-goalset="${esc(id)}">${logo(id, '')}${setName(id)}<em>${per[id].size}</em></button>`).join('')}</div>` : ''}
+    ${ranked.length ? `<div class="gchips"><span class="muted">Newest sets with them:</span>${ranked.slice(0, 10).map(id => `<button class="${id === sel ? 'on' : ''}" data-goalset="${esc(id)}">${logo(id, '')}${setName(id)}<em>${per[id].size}</em></button>`).join('')}</div>` : ''}
     ${!all.length ? `<div class="empty">He has a card of every Pokémon from #1 to #${max}. Pick a bigger goal above.</div>` : !miss.length ? noMatch()
       : `<div class="ggrid">${miss.map(n => !sel ? art(n) : per[sel].has(n) ? card(n) : art(n).replace('class="gp"', 'class="gp dim"')).join('')}</div>`}`;
 }
