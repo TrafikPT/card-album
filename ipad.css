@@ -55,3 +55,11 @@ main { padding: 10px 12px 12px; }
 .win.only .big { width: min(420px, 60vh); }
 .cd .fav { top: 5px; right: 5px; width: 30px; height: 30px; }
 .cd .fav svg { width: 17px; height: 17px; }
+
+/* "🎯 Goal" (2026-12-10): its own screen beside the side column, like Prices → Goal on the Mac. */
+.goalv { flex: 1; min-width: 0; margin-top: 58px; padding: 14px; border-radius: 18px; background: #15161ab8; }
+.goalv .goalbar { display: grid; grid-template-columns: auto 1fr; }
+.goalv .goalbar .gsel { margin-left: 0; grid-column: 1 / -1; }
+.goalv .goalbar select { max-width: 260px; }
+.goalv .ggrid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 9px; }
+.rail .ic.goalic { display: grid; place-items: center; font-size: 22px; }

@@ -243,6 +243,7 @@ function rail(key) {
   return `<nav class="rail">
     ${nav(key === 'mine', 'data-go="mine"', `<span class="ic fan">${fan.map(c => `<img src="${picUrl(c.img)}" alt="">`).join('')}</span>`, 'My cards', `${mineCount()} cards`)}
     ${DEX.length ? nav(key === 'dex', 'data-go="dex"', `<span class="ic ring" style="--p:${pct}%"><img src="${onDisk(DEX_ART(25))}" alt=""></span>`, 'Pokédex', `${got} of ${DEX_GOAL} · ${pct}%`) : ''}
+    ${window.VIEWER && DEX.length ? nav(key === 'goal', 'data-go="goal"', '<span class="ic goalic">🎯</span>', 'Goal', `#1–${goalMax()}`) : ''}
     ${col.decks.length || !window.VIEWER ? head('decks', 'Decks', col.decks.length, peek) + decks.map(deckRow).join('')
       + (fold.decks ? '' : '<button class="add" data-newdeck="1">＋ New deck</button>') : ''}
     ${head('sets', 'Sets', sets.length, '') + (fold.sets ? sets.filter(a => key === `${a.db}:${a.id}`) : sets).map(setRow).join('')}
@@ -1227,7 +1228,17 @@ function goalMiss() {
 }
 const spans = l => l.reduce((a, p) => { const r = a[a.length - 1]; if (r && r[1] === p - 1) r[1] = p; else a.push([p, p]); return a; }, [])
   .map(([a, b]) => a === b ? a : `${a}–${b}`).join(', ');
+// The iPad (2026-12-10, asked for: he's 5 and won't make sense of "bought"): the same screen as its own side-column entry,
+// with the bought cards from PEND in data.js and the lists and prices the Mac sent (GOAL_P), else asked live from TCGdex.
+const goalDraw = () => view.name === 'goal' ? drawGoal() : drawParent();
+const drawGoal = () => { app.innerHTML = `<div class="wrap">${rail('goal')}<div class="goalv">${goalBody()}</div></div>`; };
+function renderGoal() {
+  const t = ++tick; seq = [];
+  goal.pend = null; drawGoal();
+  return goalLoad(t).then(() => { if (t === tick) drawGoal(); });
+}
 async function goalLoad(t) {
+  if (!goal.pend && window.VIEWER) goal.pend = new Set([].concat(...Object.keys(window.PEND || {}).map(k => window.PEND[k])));
   if (!goal.pend) {                                // by the card's details, and by its name for the ones whose details have no number
     const pend = await pendingDex(), num = {};
     DEX.forEach((name, i) => { num[name] = i + 1; });
@@ -1240,22 +1251,22 @@ async function goalLoad(t) {
   }
   if (!goal.sets) { goal.sets = {}; (await api.sets('en').catch(() => [])).forEach(s => { goal.sets[s.id] = s; }); }
   if (t !== tick) return;
-  drawParent();
+  goalDraw();
   const todo = goalMiss().filter(n => !goal.lists[n] || !(n in goal.cheap));
   let i = 0, last = Date.now();
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (i < todo.length) {
       const n = todo[i++];
       if (!goal.lists[n]) try { goal.lists[n] = await api.dexList(n); } catch { /* offline: tried again next time */ }
-      if (!(n in goal.cheap)) try { goal.cheap[n] = (await api.dexCheap(n)).best; } catch { /* offline */ }
-      if (t === tick && Date.now() - last > 500) { last = Date.now(); drawParent(); }
+      if (!(n in goal.cheap)) try { const r = await api.dexCheap(n); goal.cheap[n] = r.best || (r.top || [])[0] || null; } catch { /* offline */ }   // the iPad's answer has only "top"
+      if (t === tick && Date.now() - last > 500) { last = Date.now(); goalDraw(); }
     }
   }));
   if (goal.set) await goalSetPrices();
 }
 async function goalPick(id) {
-  goal.set = id; drawParent();
-  if (id) { const t = tick; await goalSetPrices(); if (t === tick && goal.set === id) drawParent(); }
+  goal.set = id; goalDraw();
+  if (id) { const t = tick; await goalSetPrices(); if (t === tick && goal.set === id) goalDraw(); }
 }
 const goalCards = (n, set) => (goal.lists[n] || []).filter(c => c.set === set);
 async function goalSetPrices() {
@@ -1274,9 +1285,9 @@ function goalBody() {
   const art = n => `<button class="gp" data-shop="${n}"><span class="no">#${n}</span><span class="gpg">p${Math.ceil(n / 12)}</span><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="">
     <b>${esc(DEX[n - 1])}</b><small>${away[n] ? '🎴 in a deck · ' : ''}${goal.cheap[n] ? 'from ' + eur(goal.cheap[n].p) : n in goal.cheap ? 'no price' : '…'}</small></button>`;
   const card = n => {
-    const l = goalCards(n, sel), p = c => (prices[`en:${c.id}`] || {}).p, c = [...l].sort((a, b) => (p(a) == null ? 1e9 : p(a)) - (p(b) == null ? 1e9 : p(b)))[0];
+    const l = goalCards(n, sel), p = c => window.VIEWER ? (window.GOAL_P || {})[c.id] : (prices[`en:${c.id}`] || {}).p, c = [...l].sort((a, b) => (p(a) == null ? 1e9 : p(a)) - (p(b) == null ? 1e9 : p(b)))[0];
     return `<button class="gp card" data-shop="${n}">${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : `<img class="art" src="${onDisk(DEX_ART(n))}" alt="">`}
-      ${l.length > 1 ? `<span class="more">${l.length} cards</span>` : ''}<span class="tag"><span>#${n} · ${esc(c.n)}</span><b>${p(c) == null ? '…' : eur(p(c))}</b></span></button>`;
+      ${l.length > 1 ? `<span class="more">${l.length} cards</span>` : ''}<span class="tag"><span>#${n} · ${esc(c.n)}</span><b>${p(c) == null ? (window.VIEWER ? '' : '…') : eur(p(c))}</b></span></button>`;
   };
   return `<div class="goalbar"><span class="ring" style="--p:${(max - all.length) / max * 100}%"><i>${max - all.length}</i></span>
       <div><h3>${max - all.length} of ${max} · ${all.length ? `${all.length} still to find` : 'all found! 🎉'}</h3><span class="muted">Counts his binder plus everything bought (📬 To give, arrived or on the way).${full.length ? ` Full pages: ${spans(full)}.` : ''}${waiting ? ` Looking up their cards: ${all.length - waiting} of ${all.length}…` : ''}</span></div>
@@ -1358,7 +1369,7 @@ function render() {
   const nc = mineCount(), nd = col.decks.length;
   $('#brandSub').textContent = nc ? `${nc} card${nc > 1 ? 's' : ''}${nd ? ` · ${nd} deck${nd > 1 ? 's' : ''}` : ''}` : '';
   const r = n === 'album' ? renderAlbum() : n === 'dex' ? renderDex() : n === 'mine' ? renderMine() : n === 'search' ? renderSearch() : n === 'parent' ? renderParent()
-    : n === 'deck' ? renderDeck() : renderMine();
+    : n === 'deck' ? renderDeck() : n === 'goal' ? renderGoal() : renderMine();
   Promise.resolve(r).then(countUp);
   return r;
 }

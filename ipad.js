@@ -11,7 +11,8 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
 // without prices; set lists are kept until the page is reloaded.
 (function () {
   var D = window.ALBUM_DATA || { collection: null, sets: {}, cards: {} };
-  window.PEND = D.pend || {};                        // cards already bought (To give): "en:id" -> its Pokémon, for the shop sheet
+  window.PEND = D.pend || {};
+  window.GOAL_P = (D.goal || {}).p || {};            // "🎯 Goal": prices of the missing Pokémon's cards, from the Mac's cache                        // cards already bought (To give): "en:id" -> its Pokémon, for the shop sheet
   var API = 'https://api.tcgdex.net/v2', EXTRA = window.EXTRA_PICS || {};   // pictures.js: app/pictures.json
   var LOGOS = window.EXTRA_LOGOS || {};                                       // pictures.js: app/logos.json
   var logoOf = function (db, s) { return s.logo || (db === 'en' && LOGOS[s.id]) || null; };
@@ -86,6 +87,18 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
           out.sort(function (a, b) { return a.p - b.p; });
           return { at: Date.now(), versions: ids.length, top: out.slice(0, 8) };
         });
+      });
+    },
+    // "🎯 Goal": every English card of a Pokémon (no prices). Sent by the Mac in data.js (D.goal.lists), else from TCGdex.
+    dexList: function (n) {
+      var l = ((D.goal || {}).lists || {})[n]; if (l) return Promise.resolve(l);
+      var name = (window.DEX[n - 1] || '').replace(/’/g, "'");
+      return Promise.all([get(API + '/en/cards?dexId=eq:' + n), name ? get(API + '/en/cards?name=eq:' + encodeURIComponent(name)).catch(function () { return []; }) : [], sets('en')]).then(function (r) {
+        var known = {}, seen = {};
+        r[2].forEach(function (x) { known[x.id] = 1; });
+        return r[0].concat(r[1]).filter(function (x) {
+          var s = x.id.slice(0, x.id.lastIndexOf('-')), ok = !seen[x.id] && known[s]; seen[x.id] = 1; return ok;
+        }).map(function (x) { return withImg('en', { id: x.id, n: x.localId, name: x.name, img: x.image || null, set: x.id.slice(0, x.id.lastIndexOf('-')) }); });
       });
     },
     warm: function () {},
