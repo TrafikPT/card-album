@@ -11,6 +11,7 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
 // without prices; set lists are kept until the page is reloaded.
 (function () {
   var D = window.ALBUM_DATA || { collection: null, sets: {}, cards: {} };
+  window.PEND_DEX = D.pendDex || [];                 // Pokémon already bought (To give): just the numbers, for the shop sheet's dot
   var API = 'https://api.tcgdex.net/v2', EXTRA = window.EXTRA_PICS || {};   // pictures.js: app/pictures.json
   var LOGOS = window.EXTRA_LOGOS || {};                                       // pictures.js: app/logos.json
   var logoOf = function (db, s) { return s.logo || (db === 'en' && LOGOS[s.id]) || null; };
@@ -59,6 +60,32 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
           var set = c.id.slice(0, c.id.lastIndexOf('-'));
           return withImg('en', { id: c.id, n: c.localId, name: c.name, img: c.image || null, set: set, setName: names[set], year: years[set], rank: order[set] });
         }).filter(function (c) { return c.setName; }).sort(function (a, b) { return a.rank - b.rank; }).slice(0, 200);
+      });
+    },
+    // The Pokédex's shop sheet: a Pokémon's 8 cheapest English cards. Worked out on the Mac and sent in data.js (D.shop);
+    // any other Pokémon is asked from TCGdex like main.js's dexCheap does (one request per card, a few seconds).
+    dexCheap: function (n) {
+      var s = (D.shop || {})[n]; if (s) return Promise.resolve(s);
+      var name = (window.DEX[n - 1] || '').replace(/’/g, "'");
+      return Promise.all([get(API + '/en/cards?dexId=eq:' + n), name ? get(API + '/en/cards?name=eq:' + encodeURIComponent(name)).catch(function () { return []; }) : [], sets('en')]).then(function (r) {
+        var known = {}, seen = {}, out = [], i = 0;
+        r[2].forEach(function (x) { known[x.id] = 1; });              // leaves out TCG Pocket cards
+        var ids = r[0].concat(r[1]).map(function (x) { return x.id; }).filter(function (id) {
+          var ok = !seen[id] && known[id.slice(0, id.lastIndexOf('-'))]; seen[id] = 1; return ok;
+        });
+        function next() {
+          if (i >= ids.length) return Promise.resolve();
+          return get(API + '/en/cards/' + encodeURIComponent(ids[i++])).then(function (d) {
+            var cm = (d.pricing && d.pricing.cardmarket) || {};
+            if (cm.trend == null) return;
+            out.push(withImg('en', { id: d.id, n: d.localId, name: d.name, img: d.image || null, set: d.set.id, setName: d.set.name, rarity: d.rarity || null,
+              p: cm.low != null ? Math.max(cm.trend, cm.low) : cm.trend, ph: cm['trend-holo'] != null ? cm['trend-holo'] : null }));
+          }, function () {}).then(next);
+        }
+        return Promise.all([next(), next(), next(), next(), next(), next()]).then(function () {
+          out.sort(function (a, b) { return a.p - b.p; });
+          return { at: Date.now(), versions: ids.length, top: out.slice(0, 8) };
+        });
       });
     },
     warm: function () {},

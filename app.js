@@ -346,18 +346,49 @@ function renderDex() {
     buy: DEX.filter((_, i) => !by[i + 1] && !away[i + 1] && !pendDex.has(i + 1)).length };
   app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${got} of ${DEX.length} Pokémon`, have: got, total: DEX.length, ctrl: controls({}, null, true, waiting.length > 0, counts) });
 }
-// A Pokédex pocket clicked: one card opens the card window, several are listed first; a missing one searches
-// for that Pokémon so a card can be added (the iPad, without search, shows its big artwork).
+// A Pokédex pocket clicked: one card opens the card window, several are listed first; a missing one opens the shop sheet.
 function openDex(n) {
   const name = DEX[n - 1], l = dexCards()[n] || dexCards(true)[n] || [];   // his binder cards of it, else the ones in decks
   if (l.length === 1) return openCard(l[0].c.db, l[0].c.id);
-  if (!l.length && !window.VIEWER) return runSearch(name);
+  if (!l.length) return openShop(n);
   const setOf = c => (col.albums.find(a => a.db === c.db && a.id === c.set) || {}).name || (info[`${c.db}:${c.id}`] || {}).setName || '';
-  modal.innerHTML = !l.length
-    ? `<div class="win only"><button class="close" data-close="1">✕</button><div class="big"><img class="art" src="${onDisk(DEX_ART(n))}" alt="${esc(name)}"></div></div>`
-    : `<div class="win list"><button class="close" data-close="1">✕</button><div><h3>#${n} ${esc(name)}</h3><div class="meta">${l.length} different cards</div>
+  modal.innerHTML = `<div class="win list"><button class="close" data-close="1">✕</button><div><h3>#${n} ${esc(name)}</h3><div class="meta">${l.length} different cards</div>
       <div class="grid">${l.map(x => pocket(x.c, x.mine, x.c.n, { cap: `${x.c.n} · ${setOf(x.c)}` })).join('')}</div></div></div>`;
   modal.classList.add('on');
+}
+
+// The shop sheet (2026-12-10, mockups/dex-shop.html): a missing Pokémon's 8 cheapest English cards with set logo, year,
+// symbol, number and price, to look for in a shop (Mac and iPad: the iPad's come in data.js, else straight from TCGdex).
+// A small yellow dot after the number: already bought, waiting in "📬 To give" (the iPad gets just those numbers).
+// "🔍 All N cards" searches the Pokémon; on the Mac a card opens the card window, to add it.
+let shopFor = 0;
+const boughtDex = n => window.VIEWER ? (window.PEND_DEX || []).indexOf(n) >= 0
+  : (col.pending || []).some(p => (info[`${p.db}:${p.id}`]?.dex || []).indexOf(n) >= 0 || p.name.split(/[\s-]/).indexOf(DEX[n - 1]) >= 0);
+async function openShop(n) {
+  const name = DEX[n - 1], when = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  shopFor = n;
+  const show = (sub, body) => {
+    modal.innerHTML = `<div class="win shop"><button class="close" data-close="1">✕</button><div>
+      <div class="hd"><img src="${onDisk(DEX_ART(n))}" alt=""><div><span class="no">#${String(n).padStart(3, '0')}${boughtDex(n) ? '<b class="dt"></b>' : ''}</span><h3>${esc(name)}</h3><div class="meta">${sub}</div></div></div>${body}</div></div>`;
+    modal.classList.add('on');
+  };
+  show('Looking up the cheapest cards…', `<div class="rows">${'<div class="row skel"></div>'.repeat(8)}</div>`);
+  const [r, sets] = await Promise.all([api.dexCheap(n).catch(() => null), api.sets('en').catch(() => [])]);
+  if (shopFor !== n || !modal.querySelector('.win.shop')) return;      // closed, or another one opened meanwhile
+  const S = {}; sets.forEach(s => { S[s.id] = s; });
+  const all = `<div class="ft"><button class="go alt" data-find="${esc(name)}">🔍 All ${r ? r.versions + ' ' : ''}${esc(name)} cards</button>`;
+  if (!r || !(r.top || []).length) return show(r ? 'No prices known for its cards' : 'Couldn’t look up prices (no internet?)', all + '</div>');
+  const row = (c, i) => {
+    const s = S[c.set] || {}, tag = window.VIEWER ? 'div' : 'button';
+    seen[`en:${c.id}`] = { ...c, db: 'en' };                           // so the card window can open it
+    return `<${tag} class="row ${i ? '' : 'first'}" ${window.VIEWER ? '' : `data-card="en:${esc(c.id)}"`}>
+      ${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : '<span class="cp"></span>'}
+      <span class="mid">${s.logo ? `<img class="lg" src="${s.logo}.png" alt="">` : ''}<b>${esc(c.setName || s.name || c.set)}</b>${s.year ? ` <i>· ${s.year}</i>` : ''}
+        <small>${s.symbol ? `<img class="sym" src="${s.symbol}.png" alt="">` : ''}No. <b>${esc(c.n)}${s.official && /^\d+$/.test(c.n) ? '/' + s.official : ''}</b>${c.rarity && c.rarity !== 'None' ? ' · ' + esc(c.rarity) : ''}${c.name !== name ? ' · ' + esc(c.name) : ''}</small></span>
+      <span class="pr">${eur(c.p)}${c.ph ? `<small>✨ ${eur(c.ph)}</small>` : ''}</span></${tag}>`;
+  };
+  show(`The cheapest English cards to look for · Cardmarket prices of ${when(r.at)}`,
+    `<div class="rows">${r.top.map(row).join('')}</div>${all}<span>Shop prices are often higher: the order still tells you which to look for first.</span></div>`);
 }
 
 // ---------- decks: his playing decks, on their own screen ("Decks" in the header) ----------
@@ -1251,7 +1282,7 @@ document.addEventListener('click', ev => {
   else if (d.card) openCard(d.card.slice(0, 2), d.card.slice(3));
   else if (d.dex) openDex(+d.dex);
   else if (d.step) stepCard(+d.step);
-  else if (d.find) runSearch(d.find);
+  else if (d.find) { modal.classList.remove('on'); runSearch(d.find); }
   else if (d.pg) { view.page += +d.pg; turn = +d.pg; render(); }
   else if (d.pgto) { turn = +d.pgto - view.page; view.page = +d.pgto; render(); }
   else if (d.track) { const r = t.getBoundingClientRect(), p = Math.floor((ev.clientX - r.left) / r.width * +d.track); turn = p - view.page; view.page = p; render(); }
