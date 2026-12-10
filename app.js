@@ -1286,11 +1286,11 @@ function goalBody() {
     <b>${esc(DEX[n - 1])}</b><small>${away[n] ? '🎴 in a deck · ' : ''}${goal.cheap[n] ? 'from ' + eur(goal.cheap[n].p) : n in goal.cheap ? 'no price' : '…'}</small></button>`;
   // No set picked: each pocket shows the Pokémon's cheapest card, with its set's name (asked for on 2026-12-10).
   const cheapest = n => { const c = goal.cheap[n];
-    return `<button class="gp card" data-shop="${n}"><img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">
+    return `<button class="gp card" ${cardRow({ ...c, db: 'en' })}><img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">
       <span class="tag two"><span>#${n} · ${esc(c.n)}</span><b>${eur(c.p)}</b><i>${esc(c.setName || (S[c.set] || {}).name || '')}</i></span></button>`; };
   const card = n => {
     const l = goalCards(n, sel), p = c => window.VIEWER ? (window.GOAL_P || {})[c.id] : (prices[`en:${c.id}`] || {}).p, c = [...l].sort((a, b) => (p(a) == null ? 1e9 : p(a)) - (p(b) == null ? 1e9 : p(b)))[0];
-    return `<button class="gp card" data-shop="${n}">${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : `<img class="art" src="${onDisk(DEX_ART(n))}" alt="">`}
+    return `<button class="gp card" ${cardRow({ ...c, db: 'en' })}>${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : `<img class="art" src="${onDisk(DEX_ART(n))}" alt="">`}
       ${l.length > 1 ? `<span class="more">${l.length} cards</span>` : ''}<span class="tag"><span>#${n} · ${esc(c.n)}</span><b>${p(c) == null ? (window.VIEWER ? '' : '…') : eur(p(c))}</b></span></button>`;
   };
   return `<div class="goalbar"><span class="ring" style="--p:${(max - all.length) / max * 100}%"><i>${max - all.length}</i></span>
