@@ -352,24 +352,41 @@ function openDex(n) {
   if (l.length === 1) return openCard(l[0].c.db, l[0].c.id);
   if (!l.length) return openShop(n);
   const setOf = c => (col.albums.find(a => a.db === c.db && a.id === c.set) || {}).name || (info[`${c.db}:${c.id}`] || {}).setName || '';
-  modal.innerHTML = `<div class="win list"><button class="close" data-close="1">✕</button><div><h3>#${n} ${esc(name)}</h3><div class="meta">${l.length} different cards</div>
+  modal.innerHTML = `<div class="win list"><button class="close" data-close="1">✕</button><div><h3>#${n} ${esc(name)}</h3><div class="meta">${l.length} different cards${window.VIEWER ? '' : moreBtn(n)}</div>
       <div class="grid">${l.map(x => pocket(x.c, x.mine, x.c.n, { cap: `${x.c.n} · ${setOf(x.c)}` })).join('')}</div></div></div>`;
   modal.classList.add('on');
 }
 
 // The shop sheet (2026-12-10, mockups/dex-shop.html): a missing Pokémon's 8 cheapest English cards with set logo, year,
 // symbol, number and price, to look for in a shop (Mac and iPad: the iPad's come in data.js, else straight from TCGdex).
-// A small yellow dot after the number: already bought, waiting in "📬 To give" (the iPad gets just those numbers).
+// A small yellow dot after the number: already bought, waiting in "📬 To give"; those cards say "📬 bought" instead of a
+// price, his own ones "✓ his" (a Pokémon he has opens it from the card window's "🛒 More … cards", Mac only).
+// The iPad gets the bought cards' ids with their Pokémon (PEND), nothing else of To give.
 // "🔍 All N cards" searches the Pokémon; on the Mac a card opens the card window, to add it.
 let shopFor = 0;
-const boughtDex = n => window.VIEWER ? (window.PEND_DEX || []).indexOf(n) >= 0
-  : (col.pending || []).some(p => (info[`${p.db}:${p.id}`]?.dex || []).indexOf(n) >= 0 || p.name.split(/[\s-]/).indexOf(DEX[n - 1]) >= 0);
+// "🛒 More Bulbasaur cards" (Mac, 2026-12-10, mockups/more-shop.html A/B): in the card window and the list of his cards of
+// a Pokémon; "N cards · from €X" once its prices are known (looked up in the background, kept a week by main.js).
+const shopSeen = {};
+const shopHint = n => shopSeen[n] && shopSeen[n].top && shopSeen[n].top.length ? `${shopSeen[n].versions} cards · from ${eur(shopSeen[n].top[0].p)}` : '';
+function moreBtn(n) {
+  if (!shopSeen[n]) {
+    shopSeen[n] = 'wait';
+    setTimeout(() => api.dexCheap(n).then(r => { shopSeen[n] = r; const s = modal.querySelector(`[data-shop="${n}"] small`); if (s) s.textContent = shopHint(n); })
+      .catch(() => { delete shopSeen[n]; }), 400);
+  }
+  return `<button class="more" data-shop="${n}">🛒 More ${esc(DEX[n - 1])} cards<small>${shopHint(n)}</small></button>`;
+}
+const boughtOf = n => window.VIEWER ? Object.keys(window.PEND || {}).filter(k => window.PEND[k].indexOf(n) >= 0)
+  : (col.pending || []).filter(p => (info[`${p.db}:${p.id}`]?.dex || []).indexOf(n) >= 0 || p.name.split(/[\s-]/).indexOf(DEX[n - 1]) >= 0).map(p => `${p.db}:${p.id}`);
 async function openShop(n) {
   const name = DEX[n - 1], when = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const bought = boughtOf(n), his = new Set([].concat(dexCards()[n] || [], dexCards(true)[n] || []).map(x => `${x.c.db}:${x.c.id}`));
   shopFor = n;
   const show = (sub, body) => {
+    const has = [his.size ? `<b class="yes">✓ He has ${his.size} ${esc(name)} card${his.size > 1 ? 's' : ''}</b>` : '',
+      bought.length ? `<b class="pend">📬 ${bought.length} bought, not given yet</b>` : ''].filter(Boolean).concat(sub).join(' · ');
     modal.innerHTML = `<div class="win shop"><button class="close" data-close="1">✕</button><div>
-      <div class="hd"><img src="${onDisk(DEX_ART(n))}" alt=""><div><span class="no">#${String(n).padStart(3, '0')}${boughtDex(n) ? '<b class="dt"></b>' : ''}</span><h3>${esc(name)}</h3><div class="meta">${sub}</div></div></div>${body}</div></div>`;
+      <div class="hd"><img src="${onDisk(DEX_ART(n))}" alt=""><div><span class="no">#${String(n).padStart(3, '0')}${bought.length ? '<b class="dt"></b>' : ''}</span><h3>${esc(name)}</h3><div class="meta">${has}</div></div></div>${body}</div></div>`;
     modal.classList.add('on');
   };
   show('Looking up the cheapest cards…', `<div class="rows">${'<div class="row skel"></div>'.repeat(8)}</div>`);
@@ -378,16 +395,18 @@ async function openShop(n) {
   const S = {}; sets.forEach(s => { S[s.id] = s; });
   const all = `<div class="ft"><button class="go alt" data-find="${esc(name)}">🔍 All ${r ? r.versions + ' ' : ''}${esc(name)} cards</button>`;
   if (!r || !(r.top || []).length) return show(r ? 'No prices known for its cards' : 'Couldn’t look up prices (no internet?)', all + '</div>');
-  const row = (c, i) => {
-    const s = S[c.set] || {}, tag = window.VIEWER ? 'div' : 'button';
+  const state = c => his.has(`en:${c.id}`) ? 'his' : bought.indexOf(`en:${c.id}`) >= 0 ? 'bought' : '';
+  const first = r.top.find(c => !state(c));                           // the cheapest one still to get stands out
+  const row = c => {
+    const s = S[c.set] || {}, tag = window.VIEWER ? 'div' : 'button', st = state(c);
     seen[`en:${c.id}`] = { ...c, db: 'en' };                           // so the card window can open it
-    return `<${tag} class="row ${i ? '' : 'first'}" ${window.VIEWER ? '' : `data-card="en:${esc(c.id)}"`}>
+    return `<${tag} class="row ${c === first ? 'first' : st}" ${window.VIEWER ? '' : `data-card="en:${esc(c.id)}"`}>
       ${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : '<span class="cp"></span>'}
       <span class="mid">${s.logo ? `<img class="lg" src="${s.logo}.png" alt="">` : ''}<b>${esc(c.setName || s.name || c.set)}</b>${s.year ? ` <i>· ${s.year}</i>` : ''}
         <small>${s.symbol ? `<img class="sym" src="${s.symbol}.png" alt="">` : ''}No. <b>${esc(c.n)}${s.official && /^\d+$/.test(c.n) ? '/' + s.official : ''}</b>${c.rarity && c.rarity !== 'None' ? ' · ' + esc(c.rarity) : ''}${c.name !== name ? ' · ' + esc(c.name) : ''}</small></span>
-      <span class="pr">${eur(c.p)}${c.ph ? `<small>✨ ${eur(c.ph)}</small>` : ''}</span></${tag}>`;
+      <span class="pr">${st === 'his' ? '<em>✓ his</em>' : st === 'bought' ? '<em>📬 bought</em>' : eur(c.p) + (c.ph ? `<small>✨ ${eur(c.ph)}</small>` : '')}</span></${tag}>`;
   };
-  show(`The cheapest English cards to look for · Cardmarket prices of ${when(r.at)}`,
+  show(`${his.size || bought.length ? 'Cheapest' : 'The cheapest English cards to look for'} · Cardmarket prices of ${when(r.at)}`,
     `<div class="rows">${r.top.map(row).join('')}</div>${all}<span>Shop prices are often higher: the order still tells you which to look for first.</span></div>`);
 }
 
@@ -771,6 +790,7 @@ function drawCard() {
   const vers = [['normal', 'Normal'], ...(!detail || detail.rev ? [['reverse', '✨ Shiny (reverse holo)']] : [])];
   if (!vers.some(v => v[0] === pick.ver)) pick.ver = 'normal';
   const setName = detail?.setName || card.setName || '';
+  const dexN = (detail?.dex || info[`${db}:${card.id}`]?.dex || card.dex || mine[0]?.c.dex || [])[0];   // for "🛒 More … cards"
   // Decks: each copy is in the binder or one deck; decks that still want this card; where a new copy goes.
   const decks = col.decks, wanting = decks.filter(d => wantOf(d, db, card.id));
   const where = (c, i) => `<div class="where"><button class="${c.deck ? '' : 'on'}" data-mv="${i}" data-to="">📖 Binder</button><select class="mv ${c.deck ? 'on' : ''}" data-i="${i}">
@@ -811,6 +831,7 @@ function drawCard() {
       <div class="langs">${LANGS[db].map(l => `<button class="${l === pick.lang[db] ? 'on' : ''}" data-lang="${l}"><i>${FLAG[l]}</i>${LANG_NAME[l]}</button>`).join('')}</div>
       <div class="vers">${vers.map(([v, l]) => `<button class="${v === pick.ver ? 'on' : ''}" data-ver="${v}">${l}<small>${vprice(v)}</small></button>`).join('')}</div>
       ${dests.length > 1 ? `<div class="seg3 dests">${dests.map(d => `<button class="${(d ? d.id : '') === pick.dest ? 'on' : ''}" data-dest="${d ? esc(d.id) : ''}">${d ? '🎴 ' + esc(d.name) : '📖 Binder'}</button>`).join('')}</div>` : ''}
+      ${dexN && !window.VIEWER && DEX[dexN - 1] ? moreBtn(dexN) : ''}
       <button class="go2" data-stick="1">${destDeck ? `🎴 Put it in ${esc(destDeck.name)}` : mine.some(x => !x.c.deck) ? `${ICON.plus} Add another copy` : '⭐ Put it in the binder'}</button>
     </div></div>`;
   modal.classList.add('on');
@@ -1266,7 +1287,7 @@ function render() {
   return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
   if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
@@ -1281,6 +1302,7 @@ document.addEventListener('click', ev => {
   else if (d.new) openPicker();
   else if (d.card) openCard(d.card.slice(0, 2), d.card.slice(3));
   else if (d.dex) openDex(+d.dex);
+  else if (d.shop) openShop(+d.shop);
   else if (d.step) stepCard(+d.step);
   else if (d.find) { modal.classList.remove('on'); runSearch(d.find); }
   else if (d.pg) { view.page += +d.pg; turn = +d.pg; render(); }

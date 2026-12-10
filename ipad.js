@@ -11,7 +11,7 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
 // without prices; set lists are kept until the page is reloaded.
 (function () {
   var D = window.ALBUM_DATA || { collection: null, sets: {}, cards: {} };
-  window.PEND_DEX = D.pendDex || [];                 // Pokémon already bought (To give): just the numbers, for the shop sheet's dot
+  window.PEND = D.pend || {};                        // cards already bought (To give): "en:id" -> its Pokémon, for the shop sheet
   var API = 'https://api.tcgdex.net/v2', EXTRA = window.EXTRA_PICS || {};   // pictures.js: app/pictures.json
   var LOGOS = window.EXTRA_LOGOS || {};                                       // pictures.js: app/logos.json
   var logoOf = function (db, s) { return s.logo || (db === 'en' && LOGOS[s.id]) || null; };
