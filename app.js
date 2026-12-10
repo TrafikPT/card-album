@@ -1047,6 +1047,7 @@ async function renderParent() {
       } catch { view.shop.rows = []; view.shop.err = true; }
     }
   }
+  if (view.tab === 'goal') { goal.pend = null; await goalLoad(t); }   // To give looked at afresh each time the tab opens
   if (view.tab === 'fav') {                        // each favourite's cheapest English card (main.js keeps it a week), 3 at a time
     const need = (col.favs || []).map(f => f.n).filter(n => !favCheap[n]);
     if (need.length) {
@@ -1133,6 +1134,7 @@ function drawParent(loading) {
   let body;
   if (view.tab === 'give') body = giveBody();
   else if (view.tab === 'fav') body = favBody();
+  else if (view.tab === 'goal') body = goalBody();
   else if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
   else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') body = `<table>${priceHead('coll')}
@@ -1175,7 +1177,7 @@ function drawParent(loading) {
       <div class="tile"><span class="ic">✦</span><div>${counted('p:diff', ndiff)}<span>different cards</span></div></div>
       <div class="tile val"><span class="ic">€</span><div>${loading ? '<b>…</b>' : `<b data-count="p:total" data-to="${total}" data-eur="1">${eur(total)}</b>`}<span>estimated value</span></div></div>
       <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>
-    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${favRows().length || view.tab === 'fav' ? `<button class="${view.tab === 'fav' ? 'on' : ''}" data-ptab="fav">❤️ His favourites${favRows().length ? ` <b class="cnt">${favRows().length}</b>` : ''}</button>` : ''}${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}</div>
+    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${favRows().length || view.tab === 'fav' ? `<button class="${view.tab === 'fav' ? 'on' : ''}" data-ptab="fav">❤️ His favourites${favRows().length ? ` <b class="cnt">${favRows().length}</b>` : ''}</button>` : ''}${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}<button class="${view.tab === 'goal' ? 'on' : ''}" data-ptab="goal">🎯 Goal 1–${goalMax()}${goal.pend ? ` <b class="cnt">${goalMiss().length}</b>` : ''}</button></div>
       ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum"><option value="dex" ${view.album === 'dex' ? 'selected' : ''}>⭐ Pokédex #1–${DEX_GOAL} · cheapest of each</option>${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
       <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
@@ -1209,6 +1211,80 @@ function favBody() {
         <td>${b ? `${esc(b.name)} <span class="muted">· ${esc(b.setName)} · ${esc(b.n)}</span>` : `<span class="muted">${favCheap[r.n] ? 'No price found' : 'Looking up…'}</span>`}</td><td>${b ? rarityPill(b.rarity) : ''}</td>
         <td class="r tot">${r.pend ? '<span class="vpill">📬 Bought</span>' : `<b>${eur(r.p)}</b>`}</td><td class="r muted">${r.p == null ? '' : eur(run)}</td>
         <td class="r"><button class="pb" data-favfind="${r.n}">🔍 All cards</button></td></tr>`; }).join('')}</table>`;
+}
+
+// Prices → "🎯 Goal 1–400" (2026-12-10, mockups/goal.html A): every Pokémon up to the goal he still lacks, counting the binder
+// and everything bought (📬 To give, arrived or on the way) as his, so it lives on the parent side. Picking a set shows that
+// set's card in each pocket it has (its cheapest; "N cards" when more), the rest fade. A pocket opens the shop sheet.
+// The goal (400, raised once it's done) is kept in localStorage.goal.
+const GOALS = [400, 480, 649, 1025];
+const goalMax = () => Math.min(+localStorage.goal || 400, DEX.length);
+const goal = { lists: {}, cheap: {}, pend: null, sets: null, set: '' };   // per Pokémon: all its cards (api.dexList), cheapest (api.dexCheap)
+function goalMiss() {
+  const got = dexCards(), out = [];
+  for (let n = 1; n <= goalMax(); n++) if (!got[n] && !goal.pend.has(n)) out.push(n);
+  return out;
+}
+const spans = l => l.reduce((a, p) => { const r = a[a.length - 1]; if (r && r[1] === p - 1) r[1] = p; else a.push([p, p]); return a; }, [])
+  .map(([a, b]) => a === b ? a : `${a}–${b}`).join(', ');
+async function goalLoad(t) {
+  if (!goal.pend) {                                // by the card's details, and by its name for the ones whose details have no number
+    const pend = await pendingDex(), num = {};
+    DEX.forEach((name, i) => { num[name] = i + 1; });
+    (col.pending || []).forEach(p => p.name.split(/[\s-]/).forEach(w => { if (num[w]) pend.add(num[w]); }));
+    goal.pend = pend;
+  }
+  for (const db of ['en', 'ja']) {                 // copies saved without a Pokédex number (Delta Reign): their details have it
+    const ids = [...new Set(col.copies.filter(c => c.db === db && !(c.dex && c.dex.length) && !info[`${db}:${c.id}`]).map(c => c.id))];
+    if (ids.length) try { await loadInfo(db, ids); } catch { /* offline */ }
+  }
+  if (!goal.sets) { goal.sets = {}; (await api.sets('en').catch(() => [])).forEach(s => { goal.sets[s.id] = s; }); }
+  if (t !== tick) return;
+  drawParent();
+  const todo = goalMiss().filter(n => !goal.lists[n] || !(n in goal.cheap));
+  let i = 0, last = Date.now();
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (i < todo.length) {
+      const n = todo[i++];
+      if (!goal.lists[n]) try { goal.lists[n] = await api.dexList(n); } catch { /* offline: tried again next time */ }
+      if (!(n in goal.cheap)) try { goal.cheap[n] = (await api.dexCheap(n)).best; } catch { /* offline */ }
+      if (t === tick && Date.now() - last > 500) { last = Date.now(); drawParent(); }
+    }
+  }));
+  if (goal.set) await goalSetPrices();
+}
+async function goalPick(id) {
+  goal.set = id; drawParent();
+  if (id) { const t = tick; await goalSetPrices(); if (t === tick && goal.set === id) drawParent(); }
+}
+const goalCards = (n, set) => (goal.lists[n] || []).filter(c => c.set === set);
+async function goalSetPrices() {
+  const ids = [].concat(...goalMiss().map(n => goalCards(n, goal.set).map(c => c.id)));
+  try { await loadPrices('en', ids); } catch { /* offline: no prices */ }
+}
+function goalBody() {
+  if (!goal.pend) return `<div class="empty">Looking up the cards waiting in 📬 To give…</div>`;
+  const max = goalMax(), all = goalMiss(), miss = all.filter(n => pmatch(DEX[n - 1])), away = dexCards(true);
+  const full = []; for (let p = 1; (p - 1) * 12 < max; p++) if (!all.some(n => n > (p - 1) * 12 && n <= p * 12)) full.push(p);
+  const per = {}; all.forEach(n => (goal.lists[n] || []).forEach(c => { if (goal.sets[c.set]) (per[c.set] = per[c.set] || new Set()).add(n); }));
+  const ranked = Object.keys(per).sort((a, b) => per[b].size - per[a].size || (goal.sets[b].year || 0) - (goal.sets[a].year || 0));
+  const sel = per[goal.set] ? goal.set : '', S = goal.sets, waiting = all.filter(n => !goal.lists[n]).length;
+  const setName = id => `${esc(S[id].name)}${S[id].year ? ' · ' + S[id].year : ''}`;
+  const logo = (id, cls) => S[id].logo ? `<img class="${cls}" src="${S[id].logo}.png" alt="">` : '';
+  const art = n => `<button class="gp" data-shop="${n}"><span class="no">#${n}</span><span class="gpg">p${Math.ceil(n / 12)}</span><img class="art" loading="lazy" src="${onDisk(DEX_ART(n))}" alt="">
+    <b>${esc(DEX[n - 1])}</b><small>${away[n] ? '🎴 in a deck · ' : ''}${goal.cheap[n] ? 'from ' + eur(goal.cheap[n].p) : n in goal.cheap ? 'no price' : '…'}</small></button>`;
+  const card = n => {
+    const l = goalCards(n, sel), p = c => (prices[`en:${c.id}`] || {}).p, c = [...l].sort((a, b) => (p(a) == null ? 1e9 : p(a)) - (p(b) == null ? 1e9 : p(b)))[0];
+    return `<button class="gp card" data-shop="${n}">${c.img ? `<img class="cp" loading="lazy" src="${picUrl(c.img)}" alt="">` : `<img class="art" src="${onDisk(DEX_ART(n))}" alt="">`}
+      ${l.length > 1 ? `<span class="more">${l.length} cards</span>` : ''}<span class="tag"><span>#${n} · ${esc(c.n)}</span><b>${p(c) == null ? '…' : eur(p(c))}</b></span></button>`;
+  };
+  return `<div class="goalbar"><span class="ring" style="--p:${(max - all.length) / max * 100}%"><i>${max - all.length}</i></span>
+      <div><h3>${max - all.length} of ${max} · ${all.length ? `${all.length} still to find` : 'all found! 🎉'}</h3><span class="muted">Counts his binder plus everything bought (📬 To give, arrived or on the way).${full.length ? ` Full pages: ${spans(full)}.` : ''}${waiting ? ` Looking up their cards: ${all.length - waiting} of ${all.length}…` : ''}</span></div>
+      <span class="gsel">${sel ? `<button class="pb" data-goalset="">✕ All sets</button>` : ''}<select id="goalSet"><option value="">${ranked.length ? 'Which set has them? ▾' : 'All sets'}</option>${ranked.map(id => `<option value="${esc(id)}" ${id === sel ? 'selected' : ''}>${setName(id)} (${per[id].size})</option>`).join('')}</select>
+        <select id="goalMax">${GOALS.filter(g => g <= DEX.length).map(g => `<option value="${g}" ${g === max ? 'selected' : ''}>Goal: ${g}</option>`).join('')}</select></span></div>
+    ${ranked.length ? `<div class="gchips"><span class="muted">Sets with the most of them:</span>${ranked.slice(0, 10).map(id => `<button class="${id === sel ? 'on' : ''}" data-goalset="${esc(id)}">${logo(id, '')}${setName(id)}<em>${per[id].size}</em></button>`).join('')}</div>` : ''}
+    ${!all.length ? `<div class="empty">He has a card of every Pokémon from #1 to #${max}. Pick a bigger goal above.</div>` : !miss.length ? noMatch()
+      : `<div class="ggrid">${miss.map(n => !sel ? art(n) : per[sel].has(n) ? card(n) : art(n).replace('class="gp"', 'class="gp dim"')).join('')}</div>`}`;
 }
 
 // Prices → "📬 To give": cards from Cardmarket orders not given to him yet, one group per order. Tick cards (or "Give all" of
@@ -1287,7 +1363,7 @@ function render() {
   return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
   if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
@@ -1296,6 +1372,7 @@ document.addEventListener('click', ev => {
   if (d.ta) pickTa(d.ta);
   else if (d.fav) toggleFav(+d.fav);
   else if (d.favfind) runSearch(DEX[d.favfind - 1]);
+  else if (d.goalset != null) goalPick(d.goalset);
   else if (d.undo) { const f = undoFn; undoFn = null; $('#toast')?.classList.remove('on'); if (f) f(); }
   else if (d.go) go({ name: d.go });
   else if (d.album) go({ name: 'album', db: d.album.slice(0, 2), id: d.album.slice(3), page: 0 });
@@ -1361,6 +1438,8 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('change', ev => {
   if (ev.target.id === 'shopAlbum') { view.album = ev.target.value; render(); }
+  if (ev.target.id === 'goalSet') goalPick(ev.target.value);
+  if (ev.target.id === 'goalMax') { localStorage.goal = ev.target.value; render(); }
   if (ev.target.classList.contains('mv')) moveCopy(+ev.target.dataset.i, ev.target.value); });
 document.addEventListener('input', ev => { if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); } });
 document.addEventListener('keydown', ev => {
