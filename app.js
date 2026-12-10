@@ -139,8 +139,9 @@ async function renderAlbum() {
   // Which pockets show (all / his / missing, picked types) and their order; each card keeps its own number and ★ for secret cards.
   const every = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length }));
   const typed = every.filter(x => typeOk(inf(x))), counts = { all: typed.length, mine: typed.filter(x => x.mine.length).length };
-  counts.missing = counts.all - counts.mine;
-  const all = every.filter(x => show === 'all' || (show === 'mine') === (x.mine.length > 0));
+  const buy = x => !x.mine.length && !x.away && !pendingOf(x.c.db, x.c.id).length;
+  counts.missing = counts.all - counts.mine; counts.buy = typed.filter(buy).length;
+  const all = every.filter(x => show === 'all' || (show === 'buy' ? buy(x) : (show === 'mine') === (x.mine.length > 0)));
   const { list, busy } = arrange(all, albumSort, t);
   seq = list.map(({ c }, slot) => ({ k: `${c.db}:${c.id}`, slot }));
   const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away,
@@ -264,7 +265,8 @@ const ALBUM_SORT = {
 };
 const SORT_NAMES = { num: 'Number', name: 'Name A–Z', type: 'Type', dex: 'Pokédex', rarity: 'Rarest first', added: 'Newest first' };
 const MINE_SORTS = { added: 'Newest first', name: 'Name A–Z', type: 'Type', dex: 'Pokédex', rarity: 'Rarest first' };   // "My cards" has no set numbers
-const SHOW_NAMES = { all: 'All', mine: '⭐ Mine', missing: '👻 Missing' };
+// "🛒 To buy" (Mac only, 2026-12-10): missing for real, so none in a deck and none waiting in "📬 To give" either.
+const SHOW_NAMES = window.VIEWER ? { all: 'All', mine: '⭐ Mine', missing: '👻 Missing' } : { all: 'All', mine: '⭐ Mine', missing: '👻 Missing', buy: '🛒 To buy' };
 // The title bar's controls: show (albums, Pokédex) with counts, and the sort menu.
 function controls(sorts, cur, withShow, busy, counts) {
   return `${busy ? '<span class="busy"><i class="spin"></i>Looking up cards…</span>' : ''}${withShow ? showSeg('show', show, SHOW_NAMES, counts) : ''}`
@@ -320,7 +322,8 @@ function renderDex() {
   const t = ++tick, by = dexCards(), away = dexCards(true);
   // Older cards saved without their Pokédex number, and every card when types are picked: details looked up once.
   // Cards bought but not given yet (with the switch on): their Pokémon's empty pocket gets the small dot, so their details are needed too.
-  const pend = pendDots() ? col.pending || [] : [];
+  // "🛒 To buy" needs them too, to leave out the Pokémon already on their way.
+  const pend = pendDots() || show === 'buy' ? col.pending || [] : [];
   const waiting = [...new Set([...col.copies.filter(c => !info[`${c.db}:${c.id}`] && (!c.dex?.length || typeSel.size)),
     ...pend.filter(p => !info[`${p.db}:${p.id}`])].map(c => `${c.db}:${c.id}`))];
   const pendDex = new Set([].concat(...pend.map(p => info[`${p.db}:${p.id}`]?.dex || [])));
@@ -333,13 +336,14 @@ function renderDex() {
   DEX.forEach((name, i) => {
     const n = i + 1, l = (by[n] || []).filter(x => typeOk(inf(x))), a = (away[n] || []).filter(x => typeOk(inf(x)));
     if (typeSel.size && !l.length) return;          // a missing Pokémon has no card yet, so no card type: picked types show only his
-    if ((show === 'mine' && !l.length) || (show === 'missing' && l.length)) return;
+    if ((show === 'mine' && !l.length) || (show === 'missing' && l.length) || (show === 'buy' && (l.length || a.length || pendDex.has(n)))) return;
     l.concat(a).forEach(x => { const k = `${x.c.db}:${x.c.id}`; seen[k] = x.c; if (!seq.some(s => s.k === k)) seq.push({ k, slot: slots.length }); });
     const inDecks = a.reduce((s, x) => s + x.mine.length, 0), attrs = `data-dex="${n}"`, cap = `#${n} ${name}`;
     // His only cards of it are in decks: the pocket stays empty for the binder, showing his deck card faded.
-    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs, cap, inDecks }) : a.length ? pocket(a[0].c, [], '', { attrs, cap, away: true }) : dexMiss(n, name, pendDex.has(n)));
+    slots.push(l.length ? pocket(l[0].c, [].concat(...l.map(x => x.mine)), '', { attrs, cap, inDecks }) : a.length ? pocket(a[0].c, [], '', { attrs, cap, away: true }) : dexMiss(n, name, pendDots() && pendDex.has(n)));
   });
-  const got = Object.keys(by).length, counts = typeSel.size ? null : { all: DEX.length, mine: got, missing: DEX.length - got };
+  const got = Object.keys(by).length, counts = typeSel.size ? null : { all: DEX.length, mine: got, missing: DEX.length - got,
+    buy: DEX.filter((_, i) => !by[i + 1] && !away[i + 1] && !pendDex.has(i + 1)).length };
   app.innerHTML = binderHtml({ title: 'Pokédex', slots, tabKey: 'dex', count: `${got} of ${DEX.length} Pokémon`, have: got, total: DEX.length, ctrl: controls({}, null, true, waiting.length > 0, counts) });
 }
 // A Pokédex pocket clicked: one card opens the card window, several are listed first; a missing one searches
