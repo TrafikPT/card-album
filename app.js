@@ -224,7 +224,7 @@ const showSeg = (attr, cur, names, counts) => `<div class="seg3">${Object.entrie
 // shows the deck or set open now. Sets are the albums with binder cards (shelfAlbums).
 const fold = JSON.parse(localStorage.fold || '{"sets":true}');
 const setFold = k => { fold[k] = !fold[k]; localStorage.fold = JSON.stringify(fold); render(); };
-const DEX_GOAL = 480;
+const DEX_GOAL = 400;
 function rail(key) {
   const fan = [], seenK = new Set();
   for (const c of [...col.copies].reverse()) { const k = `${c.db}:${c.id}`; if (c.img && !seenK.has(k)) { seenK.add(k); fan.push(c); } if (fan.length === 3) break; }
@@ -1023,7 +1023,7 @@ async function renderParent() {
   }
   if (view.tab === 'shop' && col.albums.length) {
     view.album = view.album || 'dex';
-    if (view.shop?.key !== view.album && view.album === 'dex') {               // the cheapest card of each Pokémon #1–480 not in the binder
+    if (view.shop?.key !== view.album && view.album === 'dex') {               // the cheapest card of each Pokémon #1–DEX_GOAL not in the binder
       view.shop = { key: 'dex', rows: null, dex: true }; drawParent();
       const pend = await pendingDex(), s = await dexShopRun(view.force); view.force = false;
       if (t !== tick) return;
@@ -1064,7 +1064,7 @@ async function renderParent() {
   if (t === tick) drawParent();
 }
 
-// Shopping list "Pokédex #1–480": main.js finds each missing Pokémon's cheapest English card (3 Pokémon at a time).
+// Shopping list "Pokédex #1–DEX_GOAL": main.js finds each missing Pokémon's cheapest English card (3 Pokémon at a time).
 // The first time it checks ~11,000 cards (minutes, with a count on screen); then it's kept a week or until "↻ Check prices again".
 let dexShop = null;   // the latest check: { done, total, rows, fail, none, end, promise }
 function dexShopRun(force) {
