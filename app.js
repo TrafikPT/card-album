@@ -137,9 +137,7 @@ async function renderAlbum() {
   let set; try { set = await getSet(view.db, view.id); } catch { return fail(); }
   if (t !== tick) return;
   // Which pockets show (all / his / missing, picked types) and their order; each card keeps its own number and ★ for secret cards.
-  // The "Find a card…" box (view.find, so it empties when another album opens): part of a name, or a card's number.
-  const q = plain((view.find || '').trim()), qn = q.replace(/^0+(?=\d)/, '');
-  const found = c => !q || plain(c.name).includes(q) || String(c.n).replace(/^0+(?=\d)/, '').toLowerCase() === qn;
+  const q = (view.find || '').trim();
   const every = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length })).filter(x => found(x.c));
   const typed = every.filter(x => typeOk(inf(x))), counts = { all: typed.length, mine: typed.filter(x => x.mine.length).length };
   const buy = x => !x.mine.length && !x.away && !pendingOf(x.c.db, x.c.id).length;
@@ -150,12 +148,19 @@ async function renderAlbum() {
   const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away,
     dot: !mine.length && pendDots() && pendingOf(c.db, c.id).length > 0 }));
   const have = a ? albumHave(a) : 0;
-  const typing = document.activeElement?.id === 'afind', at = typing && document.activeElement.selectionStart;   // keep typing in the box across redraws
-  if (q && !slots.length) slots.push(`<div class="nofind">No card called “${esc(view.find.trim())}” in this set.</div>`);
+  const typing = findTyping();
+  if (q && !slots.length) slots.push(`<div class="nofind">No card called “${esc(q)}” in this set.</div>`);
   app.innerHTML = binderHtml({ title: set.name, count: `${counted(`a:${view.db}:${view.id}`, have)} of ${set.official} found`, have, total: set.official, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
-    ctrl: `<input type="search" id="afind" placeholder="🔍 Find a card…" value="${esc(view.find || '')}">` + controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
-  if (typing) { const f = $('#afind'); f.focus(); f.setSelectionRange(at, at); }
+    ctrl: findBox() + controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
+  findFocus(typing);
 }
+// The "🔍 Find a card…" box of an album and of a set's card list in the search (view.find, so it empties when another
+// set opens): part of a name, or a card's number. The box keeps the typing cursor across redraws.
+const unzero = s => String(s).toLowerCase().replace(/^0+(?=\d)/, '');
+const found = c => { const q = plain((view.find || '').trim()); return !q || plain(c.name).includes(q) || unzero(c.n) === unzero(q); };
+const findBox = () => `<input type="search" id="afind" placeholder="🔍 Find a card…" value="${esc(view.find || '')}">`;
+const findTyping = () => document.activeElement?.id === 'afind' ? document.activeElement.selectionStart : false;
+const findFocus = at => { const f = $('#afind'); if (f && at !== false) { f.focus(); f.setSelectionRange(at, at); } };
 
 // ---------- show / sort inside an album ----------
 // show: 'all' pockets, only his ('mine') or only the 'missing' ones. One setting for every album, kept on this Mac.
@@ -682,7 +687,7 @@ const SORT_BY = {
 };
 
 function renderSearch() {
-  const r = view.results, sets = view.sets || [], inSet = view.set;
+  const sets = view.sets || [], inSet = view.set, r = view.results && (inSet ? view.results.filter(found) : view.results);   // a set's list: the 🔍 box
   const bySet = inSet ? { num: 'Card number' } : { new: 'Newest sets first', old: 'Oldest sets first' };
   const opts = window.VIEWER ? bySet : { ...bySet, dear: 'Price: high to low', cheap: 'Price: low to high' };   // the iPad has no prices
   const sort = opts[searchSort] ? searchSort : Object.keys(opts)[0];
@@ -699,11 +704,13 @@ function renderSearch() {
   const addBar = dk ? `<div class="addbar"><span>🎴 Adding cards to <b>${esc(dk.name)}</b>: search by name, then 🎴＋ on a card.</span><span class="grow"></span><button class="back" data-deck="${esc(dk.id)}">✓ Done</button></div>` : '';
   if (dk && !view.q && !inSet) { app.innerHTML = addBar + '<p class="hint">Type a card’s name in the search box at the top.</p>'; return; }
   if (inSet) {
-    const key = `${esc(inSet.db)}:${esc(inSet.id)}`;
+    const key = `${esc(inSet.db)}:${esc(inSet.id)}`, typing = findTyping(), q = (view.find || '').trim();
+    const nofind = r && q && !r.length ? `<p class="hint">No card called “${esc(q)}” in this set.</p>` : '';
     app.innerHTML = addBar + `<div class="top">${view.q ? back(`data-find="${esc(view.q)}"`, `Back to “${view.q}”`) : back('data-go="shelf"', 'Back to the albums')}
-      <div class="tt"><h1>${esc(inSet.name || '…')}</h1><div class="prog"><span>${r ? r.length + ' cards' + yours : 'Loading…'}</span></div></div><span class="grow"></span>${sortSel}
+      <div class="tt"><h1>${esc(inSet.name || '…')}</h1><div class="prog"><span>${r ? r.length + ' cards' + yours : 'Loading…'}</span></div></div><span class="grow"></span>${findBox()}${sortSel}
       ${window.VIEWER ? '' : `<button class="pb" data-pack="${key}">📦 Add by number</button><button class="pb" data-album="${key}">📖 Open binder</button>`}</div>
-      <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none : skeleton(10)}</div></div>`;
+      <div class="sheet"><div class="grid">${shown ? shown.map(c => resultCard(c, `${c.n} ${c.name}`)).join('') + none + nofind : skeleton(10)}</div></div>`;
+    findFocus(typing);
     return;
   }
   const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.year ? s.year + ' · ' : ''}${s.official || s.total} cards</small></span><span class="go3">›</span></button>`;
