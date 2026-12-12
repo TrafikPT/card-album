@@ -41,6 +41,7 @@ main { padding: 10px 12px 12px; }
 .cd:hover .pic::before { display: none; }
 /* The title bar: an album's show + sort buttons must fit beside its name on a 1024-wide screen. */
 .wrap .top { gap: 8px; }
+.top #afind { width: 110px; height: 32px; font-size: 13px; padding: 0 8px; }
 .top h1 { font-size: 20px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .top .tt { overflow: hidden; }
 .top .prog { font-size: 12px; gap: 6px; } .top .prog .bar { width: 70px; }

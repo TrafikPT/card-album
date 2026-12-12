@@ -137,7 +137,10 @@ async function renderAlbum() {
   let set; try { set = await getSet(view.db, view.id); } catch { return fail(); }
   if (t !== tick) return;
   // Which pockets show (all / his / missing, picked types) and their order; each card keeps its own number and ★ for secret cards.
-  const every = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length }));
+  // The "Find a card…" box (view.find, so it empties when another album opens): part of a name, or a card's number.
+  const q = plain((view.find || '').trim()), qn = q.replace(/^0+(?=\d)/, '');
+  const found = c => !q || plain(c.name).includes(q) || String(c.n).replace(/^0+(?=\d)/, '').toLowerCase() === qn;
+  const every = set.cards.map((c, i) => ({ c: { ...c, db: view.db }, i, mine: binderOf(view.db, c.id), away: deckOf(view.db, c.id).length })).filter(x => found(x.c));
   const typed = every.filter(x => typeOk(inf(x))), counts = { all: typed.length, mine: typed.filter(x => x.mine.length).length };
   const buy = x => !x.mine.length && !x.away && !pendingOf(x.c.db, x.c.id).length;
   counts.missing = counts.all - counts.mine; counts.buy = typed.filter(buy).length;
@@ -147,8 +150,11 @@ async function renderAlbum() {
   const slots = list.map(({ c, i, mine, away }) => pocket(c, mine, c.n, { cap: `${i >= set.official ? '★ ' : ''}${c.n} ${c.name}`, away: away && !mine.length, inDecks: mine.length && away,
     dot: !mine.length && pendDots() && pendingOf(c.db, c.id).length > 0 }));
   const have = a ? albumHave(a) : 0;
+  const typing = document.activeElement?.id === 'afind', at = typing && document.activeElement.selectionStart;   // keep typing in the box across redraws
+  if (q && !slots.length) slots.push(`<div class="nofind">No card called “${esc(view.find.trim())}” in this set.</div>`);
   app.innerHTML = binderHtml({ title: set.name, count: `${counted(`a:${view.db}:${view.id}`, have)} of ${set.official} found`, have, total: set.official, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
-    ctrl: controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
+    ctrl: `<input type="search" id="afind" placeholder="🔍 Find a card…" value="${esc(view.find || '')}">` + controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
+  if (typing) { const f = $('#afind'); f.focus(); f.setSelectionRange(at, at); }
 }
 
 // ---------- show / sort inside an album ----------
@@ -1456,7 +1462,10 @@ document.addEventListener('change', ev => {
   if (ev.target.id === 'goalSet') goalPick(ev.target.value);
   if (ev.target.id === 'goalMax') { localStorage.goal = ev.target.value; render(); }
   if (ev.target.classList.contains('mv')) moveCopy(+ev.target.dataset.i, ev.target.value); });
-document.addEventListener('input', ev => { if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); } });
+document.addEventListener('input', ev => {
+  if (ev.target.id === 'pfind') { pfind = ev.target.value; drawParent(!view.loaded); }
+  if (ev.target.id === 'afind') { view.find = ev.target.value; view.page = 0; render(); }
+});
 document.addEventListener('keydown', ev => {
   if (ev.metaKey && ev.key === 'k') { ev.preventDefault(); modal.classList.remove('on'); $('#q').focus(); $('#q').select(); return; }   // ⌘K: search from anywhere
   if (ev.key === 'Escape') modal.classList.remove('on');

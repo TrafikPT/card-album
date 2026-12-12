@@ -429,6 +429,9 @@ body.parent { user-select: text; }
 .ptabs #pfind { margin-left: 10px; width: 280px; height: 40px; font: inherit; font-size: 14px; padding: 0 14px 0 38px; color: #f3ece2; border: 0; border-radius: 12px; outline: none; box-shadow: inset 0 0 0 1px #ffffff1c;
   background: #ffffff12 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' width='16' height='16'%3E%3Ccircle cx='8.5' cy='8.5' r='6' fill='none' stroke='%23f3ece299' stroke-width='2.2'/%3E%3Cpath d='M13 13l5 5' stroke='%23f3ece299' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") 13px center no-repeat; }
 .ptabs #pfind:focus { box-shadow: inset 0 0 0 2px #ffcb05cc; }
+.top #afind { flex: none; width: 190px; height: 38px; font: inherit; font-size: 14px; padding: 0 12px; color: #f3ece2; border: 0; border-radius: 12px; outline: none; box-shadow: inset 0 0 0 1px #ffffff1c; background: #0000004d; }
+.top #afind:focus { box-shadow: inset 0 0 0 2px #ffcb05cc; }
+.pg .nofind { grid-column: 1 / -1; padding: 40px 10px; text-align: center; color: #f3ece2aa; font-size: 16px; }
 .ptabs .seg3 + #pfind { margin-left: auto; }   /* no album menu (Collection tab): the box goes right */
 .ptabs select { margin-left: auto; height: 40px; font: inherit; font-size: 14px; font-weight: 700; padding: 0 12px; color: #f3ece2; background: #ffffff12; border: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px #ffffff1c; }
 table { width: 100%; border-collapse: collapse; background: #15161ac2; border-radius: 20px; overflow: hidden; font-size: 14px; box-shadow: inset 0 0 0 1px #ffffff14, 0 30px 60px -24px #000c; backdrop-filter: blur(16px); }
