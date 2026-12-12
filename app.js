@@ -50,6 +50,24 @@ async function loadSetMeta() {
   render();
 }
 const secretHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && !c.main && !c.deck).map(c => c.id)).size;
+// A set's bar in two parts (side column and album header): green = the set (up to its official number), gold = its secret cards;
+// both together are the master set (2026-12-12).
+const splitBar = (have, off, extra, sec) => `<span class="bar split"><span style="flex:${off || 1}"><i style="width:${off ? Math.max(3, have / off * 100) : 0}%"></i></span>${sec ? `<span class="gold" style="flex:${Math.max(sec, off * .15)}"><i style="width:${extra ? Math.max(8, extra / sec * 100) : 0}%"></i></span>` : ''}</span>`;
+// The ⓘ beside an album's name (2026-12-12, option B of mockups/set-head.html without the rarity list): the set and the
+// master set with %, release date, his cards of it in the binder, holos, doubles, in decks, languages.
+function setInfo(set, a, have, extra) {
+  const off = set.official, sec = set.cards.length - off, all = have + extra, tot = off + sec, pc = (h, t) => t ? Math.round(h / t * 100) : 0;
+  const bin = col.copies.filter(c => c.db === a.db && c.set === a.id && !c.deck), inDeck = col.copies.filter(c => c.db === a.db && c.set === a.id && c.deck).length;
+  const per = {}, langs = {}; bin.forEach(c => { per[c.id] = (per[c.id] || 0) + 1; langs[c.lang] = (langs[c.lang] || 0) + 1; });
+  const doubles = Object.values(per).filter(n => n > 1).length, holo = bin.filter(c => c.ver === 'holo').length, m = setMeta[`${a.db}:${a.id}`] || {};
+  const date = m.date ? new Date(m.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  const chip = s => `<span class="chip">${s}</span>`;
+  const pop = menuOpen === 'info' ? `<div class="menu setinfo"><div class="tiles"><div><small>The set</small><b>${have} / ${off}</b><small>${pc(have, off)}%</small></div>`
+    + (sec ? `<div class="g"><small>★ Master set</small><b>${all} / ${tot}</b><small>${pc(all, tot)}%</small></div>` : '') + '</div><div class="chips">'
+    + (date ? chip(`📅 ${date}`) : '') + chip(`🃏 ${bin.length} card${bin.length === 1 ? '' : 's'} in the binder`) + (holo ? chip(`✨ ${holo} holo`) : '') + (doubles ? chip(`×2 ${doubles} double${doubles === 1 ? '' : 's'}`) : '')
+    + (inDeck ? chip(`🎴 ${inDeck} in decks`) : '') + Object.entries(langs).map(([l, n]) => chip(`${FLAG[l] || l} ${n}`)).join('') + '</div></div>' : '';
+  return `<div class="mwrap"><button class="info ${menuOpen === 'info' ? 'open' : ''}" data-menu="info" title="About this set">i</button>${pop}</div>`;
+}
 const mineCount = () => new Set(col.copies.map(c => `${c.db}:${c.id}`)).size;
 
 // There is no shelf screen: "Albums" (header, logo, "← Albums" in search) goes back to the binder he was last in,
@@ -129,17 +147,17 @@ function pageDots(spreads) {
 }
 let turn = 0;                                       // 1 / -1: the page was just turned that way (the pages slide in)
 // have / total: a green progress bar under the title (albums, Pokédex); count: the text beside it.
-function binderHtml({ title, slots, tabKey, count, ctrl = '', logo, have, total }) {
+function binderHtml({ title, slots, tabKey, count, ctrl = '', logo, have, total, bar: split, info = '' }) {
   const cols = colsNow(), per = cols * 3, spreads = Math.max(1, Math.ceil(slots.length / (2 * per)));
   view.page = Math.max(0, Math.min(spreads - 1, view.page || 0));
   const pg = k => `<div class="pg">${slots.slice((view.page * 2 + k) * per, (view.page * 2 + k + 1) * per).join('')}</div>`;
   const prev = `<button data-pg="-1" ${view.page === 0 ? 'disabled' : ''} title="Previous pages">${ICON.l}</button>`, next = `<button data-pg="1" ${view.page >= spreads - 1 ? 'disabled' : ''} title="Next pages">${ICON.r}</button>`;
-  const bar = total ? `<span class="bar"><i style="width:${Math.max(2, Math.min(100, have / total * 100))}%"></i></span>` : '';
+  const bar = split || (total ? `<span class="bar"><i style="width:${Math.max(2, Math.min(100, have / total * 100))}%"></i></span>` : '');
   // Slide only when the pages really changed (→ on the last pages, ← on the first ones: nothing moves).
   const moved = view.page !== view.shown, anim = !moved ? '' : turn > 0 ? 'turn-next' : turn < 0 ? 'turn-prev' : ''; turn = 0; view.shown = view.page;
   return `<div class="wrap" style="--cols:${cols}">
     ${rail(tabKey)}
-    <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<div class="tt"><h1>${esc(title)}</h1><div class="prog">${bar}<span>${count}</span></div></div>
+    <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<div class="tt ${info && menuOpen === 'info' ? 'popped' : ''}">${info ?`<div class="hn"><h1>${esc(title)}</h1>${info}</div>` : `<h1>${esc(title)}</h1>`}<div class="prog">${bar}<span>${count}</span></div></div>
       <span class="grow"></span>${typeMenu()}${ctrl}</div>
       <div class="row"><div class="snav">${prev}</div><div class="binder ${anim}">${pg(0)}<div class="rings"><i></i><i></i><i></i></div>${pg(1)}</div><div class="snav">${next}</div></div>
       ${pageDots(spreads)}</div></div>`;
@@ -163,7 +181,9 @@ async function renderAlbum() {
   const have = a ? albumHave(a) : 0;
   const typing = findTyping();
   if (q && !slots.length) slots.push(`<div class="nofind">No card called “${esc(q)}” in this set.</div>`);
-  app.innerHTML = binderHtml({ title: set.name, count: `${counted(`a:${view.db}:${view.id}`, have)} of ${set.official} found`, have, total: set.official, slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
+  const extra = a ? secretHave(a) : 0, sec = set.cards.length - set.official;
+  app.innerHTML = binderHtml({ title: set.name, count: `${counted(`a:${view.db}:${view.id}`, have)} of ${set.official} found${sec ? `<span class="gtx"> · ★${have + extra} of ${set.cards.length} master set</span>` : ''}`,
+    have, total: set.official, bar: splitBar(have, set.official, extra, sec), info: a ? setInfo(set, a, have, extra) : '', slots, tabKey: `${view.db}:${view.id}`, logo: set.logo,
     ctrl: findBox() + controls(SORT_NAMES, albumSort, true, busy, counts) + (window.VIEWER ? '' : `<button class="pb ic" data-setlist="${esc(view.db)}:${esc(view.id)}" title="Card list: every card of this set with its price, dearest first">${ICON.euro}</button>`) });
   findFocus(typing);
 }
@@ -264,7 +284,7 @@ function rail(key) {
   const setRow = a => {
     const m = setMeta[`${a.db}:${a.id}`] || {}, off = a.official || m.official || 0, sec = m.official ? Math.max(0, (m.total || 0) - off) : 0, have = albumHave(a), extra = secretHave(a);
     return `<button class="set ${key === `${a.db}:${a.id}` ? 'on' : ''}" data-album="${esc(a.db)}:${esc(a.id)}" title="${have} of ${off}${sec ? ` · ★ ${extra} of ${sec} secret` : ''}">${a.logo ? `<img src="${a.logo}.png" alt="">` : '<span class="lg">📘</span>'}
-    <b>${esc(a.name)}</b><span class="bar"><span style="flex:${off || 1}"><i style="width:${off ? Math.max(3, have / off * 100) : 0}%"></i></span>${sec ? `<span class="gold" style="flex:${Math.max(sec, off * .15)}"><i style="width:${extra ? Math.max(8, extra / sec * 100) : 0}%"></i></span>` : ''}</span></button>`;
+    <b>${esc(a.name)}</b>${splitBar(have, off, extra, sec)}</button>`;
   };
   const decks = fold.decks ? col.decks.filter(d => key === `deck:${d.id}`) : col.decks, sets = shelfAlbums();
   const peek = `<span class="peek">${col.decks.slice(0, 3).map(d => deckStar(d) ? `<img src="${onDisk(DEX_ART(deckStar(d)))}" style="--c:${deckColor(d)}" alt="">` : '').join('')}</span>`;

@@ -44,6 +44,10 @@ main { padding: 10px 12px 12px; }
 .top #afind { width: 110px; height: 32px; font-size: 13px; padding: 0 8px; }
 .top h1 { font-size: 20px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .top .tt { overflow: hidden; }
+.top .tt.popped { overflow: visible; }   /* the ⓘ set panel */
+.top .tt.popped .prog > span:last-child { visibility: hidden; }   /* its count would spill under the buttons; the panel shows it */
+.top .prog .bar.split { width: 100px; }
+.top .prog .gtx { display: none; }       /* "★ N of N master set": no room beside the buttons, the ⓘ panel has it */
 .top .prog { font-size: 12px; gap: 6px; } .top .prog .bar { width: 70px; }
 .top img.logo { height: 30px; max-width: 80px; }
 .pb { height: 32px; padding: 0 8px; font-size: 12px; gap: 5px; } .pb .k { display: none; } .pb.ic { width: 32px; }

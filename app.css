@@ -124,6 +124,26 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .top .prog { display: flex; align-items: center; gap: 10px; margin-top: 5px; font-size: 13px; font-weight: 700; color: #f3ece2b3; white-space: nowrap; }
 .top .prog .bar { width: 150px; height: 6px; flex: none; background: #ffffff1a; }
 .top .prog .bar i { background: linear-gradient(90deg, #3ccf6e, #9be15d); box-shadow: 0 0 8px #3ccf6e99; transition: width .5s; }
+/* A set's bar in two parts (splitBar): green = the set, faint gold = its secret cards; together the master set. */
+.bar.split { display: flex; gap: 3px; background: none; border-radius: 0; overflow: visible; }
+.bar.split > span { height: 100%; border-radius: 9px; background: #ffffff1a; overflow: hidden; }
+.bar.split > .gold { background: #ffcb0533; }
+.top .prog .bar.split { width: 220px; height: 7px; background: none; }
+.bar.split .gold i, .top .prog .bar.split .gold i { background: linear-gradient(90deg, #ffcb05, #f5a623); box-shadow: 0 0 8px #ffcb0599; }
+.top .prog .gtx { color: #ffcb05; }
+/* The ⓘ beside an album's name and its panel (setInfo). */
+.top .hn { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.top .hn h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .top .info { flex: none; }
+.top .tt { position: relative; } .top .hn .mwrap { position: static; }   /* the panel opens under the name and bar */
+.top .info { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: #ffffff1f; color: #fff; font: 900 13px Georgia, serif; font-style: italic; }
+.top .info:hover, .top .info.open { background: #ffcb05; color: #2a1f18; }
+.menu.setinfo { left: 0; right: auto; width: 380px; padding: 14px; color: #f3ece2; cursor: default; }
+.setinfo .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.setinfo .tiles div { padding: 10px 12px; border-radius: 12px; background: #ffffff0d; display: flex; flex-direction: column; }
+.setinfo .tiles b { font-size: 22px; white-space: nowrap; } .setinfo .tiles .g b { color: #ffcb05; }
+.setinfo .tiles small { font-size: 12px; font-weight: 700; opacity: .65; }
+.setinfo .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.setinfo .chip { padding: 4px 10px; border-radius: 99px; background: #ffffff12; font-weight: 750; font-size: 12.5px; white-space: nowrap; }
 /* Title bar buttons: a glass pill (.pb), a segmented switch with counts (.seg3), drop-down menus (.menu). */
 .pb { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 13px; border-radius: 11px; font-weight: 750; font-size: 13.5px; color: #f3ece2e6; flex: none;
   background: #0000004d; box-shadow: inset 0 0 0 1px #ffffff12; white-space: nowrap; transition: background .12s; }
