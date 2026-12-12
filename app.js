@@ -36,7 +36,20 @@ const takePending = (db, id) => { const l = col.pending || [], i = l.findIndex(p
 const albumHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && c.main && !c.deck).map(c => c.id)).size;
 // Albums in the side tabs: only those with at least one of his cards in the binder, plus the one open now
 // (so a new album can be filled). Empty albums stay in the collection file, just hidden.
-const shelfAlbums = () => col.albums.filter(a => col.copies.some(c => c.db === a.db && c.set === a.id && !c.deck) || (view.name === 'album' && view.db === a.db && view.id === a.id));
+// Newest set first by release date (2026-12-12; sets without a date last, in the sets list's order).
+const shelfAlbums = () => col.albums.filter(a => col.copies.some(c => c.db === a.db && c.set === a.id && !c.deck) || (view.name === 'album' && view.db === a.db && view.id === a.id))
+  .sort((x, y) => { const a = setMeta[`${x.db}:${x.id}`] || {}, b = setMeta[`${y.db}:${y.id}`] || {}; return (b.date || '').localeCompare(a.date || '') || (a.rank === undefined ? 1e4 : a.rank) - (b.rank === undefined ? 1e4 : b.rank); });
+// Each set's release date, list position and size with its secret cards, from api.sets (loadSetMeta at start).
+let setMeta = {};
+async function loadSetMeta() {
+  for (const db of ['en', 'ja']) (await api.sets(db).catch(() => [])).forEach((s, i) => { setMeta[`${db}:${s.id}`] = Object.assign({}, s, { rank: i }); });
+  // An album saved with size 0 (promo sets: TCGdex's list says 0, so "1/0" and a full bar) takes it from the set's own card list.
+  let fixed = false;
+  for (const a of col.albums.filter(x => !x.official)) { const s = await getSet(a.db, a.id).catch(() => null); if (s && s.official) { a.official = s.official; fixed = true; } }
+  if (fixed && !window.VIEWER) save();
+  render();
+}
+const secretHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && !c.main && !c.deck).map(c => c.id)).size;
 const mineCount = () => new Set(col.copies.map(c => `${c.db}:${c.id}`)).size;
 
 // There is no shelf screen: "Albums" (header, logo, "← Albums" in search) goes back to the binder he was last in,
@@ -247,8 +260,12 @@ function rail(key) {
     return nav(key === `deck:${d.id}`, `data-deck="${esc(d.id)}"`, `<span class="ic av" style="--c:${deckColor(d)}">${art ? `<img src="${onDisk(DEX_ART(art))}" alt="">` : '🎴'}</span>`,
       d.name, want ? `${have} / 60 · ${want} to get` : `${have} / 60`, have === 60 && !want ? '<span class="ok">✓</span>' : '');
   };
-  const setRow = a => `<button class="set ${key === `${a.db}:${a.id}` ? 'on' : ''}" data-album="${esc(a.db)}:${esc(a.id)}">${a.logo ? `<img src="${a.logo}.png" alt="">` : '<span class="lg">📘</span>'}
-    <b>${esc(a.name)} <small>${albumHave(a)}/${a.official}</small></b><span class="bar"><i style="width:${Math.max(3, albumHave(a) / a.official * 100)}%"></i></span></button>`;
+  // One bar in two parts (2026-12-12, option B of mockups/sets-bars.html, no numbers): green = the set, gold = its secret cards (master set).
+  const setRow = a => {
+    const m = setMeta[`${a.db}:${a.id}`] || {}, off = a.official || m.official || 0, sec = m.official ? Math.max(0, (m.total || 0) - off) : 0, have = albumHave(a), extra = secretHave(a);
+    return `<button class="set ${key === `${a.db}:${a.id}` ? 'on' : ''}" data-album="${esc(a.db)}:${esc(a.id)}" title="${have} of ${off}${sec ? ` · ★ ${extra} of ${sec} secret` : ''}">${a.logo ? `<img src="${a.logo}.png" alt="">` : '<span class="lg">📘</span>'}
+    <b>${esc(a.name)}</b><span class="bar"><span style="flex:${off || 1}"><i style="width:${off ? Math.max(3, have / off * 100) : 0}%"></i></span>${sec ? `<span class="gold" style="flex:${Math.max(sec, off * .15)}"><i style="width:${extra ? Math.max(8, extra / sec * 100) : 0}%"></i></span>` : ''}</span></button>`;
+  };
   const decks = fold.decks ? col.decks.filter(d => key === `deck:${d.id}`) : col.decks, sets = shelfAlbums();
   const peek = `<span class="peek">${col.decks.slice(0, 3).map(d => deckStar(d) ? `<img src="${onDisk(DEX_ART(deckStar(d)))}" style="--c:${deckColor(d)}" alt="">` : '').join('')}</span>`;
   return `<nav class="rail">
@@ -1499,4 +1516,4 @@ async function warmPictures() {
   api.warm([...new Set(urls)]);
 }
 
-api.load().then(c => { if (c) col = c; col.decks = col.decks || []; render(); setTimeout(warmPictures, 3000); });
+api.load().then(c => { if (c) col = c; col.decks = col.decks || []; render(); loadSetMeta(); setTimeout(warmPictures, 3000); });

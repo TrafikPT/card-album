@@ -23,7 +23,7 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
   function setYears() {                              // like main.js: the sets list has no dates, GraphQL has them all
     return fetch(API + '/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '{ sets { id releaseDate } }' }) })
       .then(function (r) { return r.json(); })
-      .then(function (j) { var y = {}; j.data.sets.forEach(function (s) { if (s.releaseDate) y[s.id] = +s.releaseDate.slice(0, 4); }); return y; })
+      .then(function (j) { var y = {}; j.data.sets.forEach(function (s) { if (s.releaseDate) y[s.id] = s.releaseDate.slice(0, 10); }); return y; })
       .catch(function () { return {}; });
   }
   function sets(db) {                                // newest first, without TCG Pocket (the mobile game)
@@ -31,7 +31,7 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
       setLists[db] = Promise.all([get(API + '/' + db + '/sets'), db === 'en' ? get(API + '/en/series/tcgp').then(function (s) { return s.sets.map(function (x) { return x.id; }); }) : [], db === 'en' ? setYears() : {}])
         .then(function (r) {
           return r[0].filter(function (s) { return r[1].indexOf(s.id) < 0; })
-            .map(function (s) { return { id: s.id, name: s.name, logo: logoOf(db, s), symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official, year: r[2][s.id] || null }; }).reverse();
+            .map(function (s) { return { id: s.id, name: s.name, logo: logoOf(db, s), symbol: s.symbol || null, total: s.cardCount.total, official: s.cardCount.official, year: r[2][s.id] ? +r[2][s.id].slice(0, 4) : null, date: r[2][s.id] || null }; }).reverse();
         })
         .catch(function (e) { delete setLists[db]; throw e; });
     }
