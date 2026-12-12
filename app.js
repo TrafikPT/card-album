@@ -1028,7 +1028,7 @@ const priceOf = c => { const p = prices[`${c.db}:${c.id}`]; return !p ? null : (
 async function loadPrices(db, ids) { Object.entries(await api.cards(db, ids, DAY)).forEach(([id, d]) => { if (d) prices[`${db}:${id}`] = d; }); }
 
 async function renderParent() {
-  const t = ++tick; view.tab = view.tab || 'coll'; seq = [];   // no arrows in the card window from Prices
+  const t = ++tick; view.tab = view.tab || 'coll'; seq = [];   // arrows in the card window only from Collection and To give (drawParent / giveBody fill seq)
   if (!view.loaded) {
     drawParent(true);
     for (const db of ['en', 'ja']) { const ids = [...new Set(col.copies.filter(c => c.db === db).map(c => c.id))]; if (ids.length) await loadPrices(db, ids); }
@@ -1151,9 +1151,16 @@ function drawParent(loading) {
   else if (view.tab === 'goal') body = goalBody();
   else if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
   else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
-  else if (view.tab === 'coll') body = `<table>${priceHead('coll')}
-    ${sortPriceRows('coll', rows.filter(r => pmatch(r.c.name))).map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td class="muted">${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${rarityPill(r.c.rarity)}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${r.c.ver === 'normal' ? '<span class="muted">Normal</span>' : '<span class="vpill">✨ Reverse holo</span>'}</td>
+  else if (view.tab === 'coll') {
+    const shown = sortPriceRows('coll', rows.filter(r => pmatch(r.c.name)));
+    // The card window's ‹ › step through the table in the order shown (a card in two rows, e.g. two languages, once).
+    const at = cur && modal.classList.contains('on') ? seqAt() : -1, open = cur && `${cur.db}:${cur.card.id}`;
+    seq = [...new Set(shown.map(r => `${r.c.db}:${r.c.id}`))].map(k => ({ k }));
+    if (at > -1 && seqAt() < 0) seq.splice(at, 0, { k: open });   // its last copy just removed in the card window: the arrows go on from its place
+    body = `<table>${priceHead('coll')}
+    ${shown.map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td class="muted">${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${rarityPill(r.c.rarity)}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${r.c.ver === 'normal' ? '<span class="muted">Normal</span>' : '<span class="vpill">✨ Reverse holo</span>'}</td>
       <td class="r muted">${addedOn(r.at)}</td><td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r tot"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
+  }
   else {
     const s = view.shop;
     if (s?.dex && !s.rows) body = `<div class="empty">Looking for the cheapest card of each Pokémon he's missing: <b id="dexprog">${dexShop ? dexShop.done : 0} of ${dexShop ? dexShop.total : '…'}</b> done…<br>
