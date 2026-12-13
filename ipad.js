@@ -15,7 +15,7 @@ window.PIC_URL = function (u) { return u.replace(/\/(low|high)\.webp$/, '/$1.jpg
   window.GOAL_P = (D.goal || {}).p || {};            // "🎯 Goal": prices of the missing Pokémon's cards, from the Mac's cache                        // cards already bought (To give): "en:id" -> its Pokémon, for the shop sheet
   var API = 'https://api.tcgdex.net/v2', EXTRA = window.EXTRA_PICS || {};   // pictures.js: app/pictures.json
   var LOGOS = window.EXTRA_LOGOS || {};                                       // pictures.js: app/logos.json
-  var logoOf = function (db, s) { return s.logo || (db === 'en' && LOGOS[s.id]) || null; };
+  var logoOf = function (db, s) { return (db === 'en' && LOGOS[s.id]) || s.logo || null; };   // logos.json wins: TCGdex's is sometimes dead
   var none = function () { return Promise.reject(new Error('not on the iPad')); };
   var get = function (url) { return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status + ' ' + url); return r.json(); }); };
   var withImg = function (db, c) { var x = EXTRA[db + ':' + c.id]; return x ? Object.assign({}, c, { img: x }) : c; };

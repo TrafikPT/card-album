@@ -70,6 +70,8 @@ body.parent #bg::after { opacity: .1; }
 #toast .ok { width: 26px; height: 26px; flex: none; border-radius: 50%; background: #2fbf5b; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 900; }
 #toast .undo { margin-left: 8px; padding: 6px 12px; border-radius: 10px; color: #ffcb05; font-weight: 850; background: #ffffff10; }
 #toast .undo:hover { background: #ffffff22; }
+#toast:not(.rich) .undo { color: #1a1310; background: #00000014; }   /* on the plain yellow note ("… removed") */
+#toast:not(.rich) .undo:hover { background: #00000026; }
 @keyframes drop { from { transform: rotate(-20deg) translateY(-30px) scale(.6); opacity: 0; } }
 /* A card just added: its pocket drops in with a small bounce and a golden sparkle. */
 .cd.fresh .pic { animation: fresh .6s cubic-bezier(.3, 1.6, .5, 1); }
@@ -141,7 +143,7 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .setinfo .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
 .setinfo .tiles div { padding: 10px 12px; border-radius: 12px; background: #ffffff0d; display: flex; flex-direction: column; }
 .setinfo .tiles b { font-size: 22px; white-space: nowrap; } .setinfo .tiles .g b { color: #ffcb05; }
-.setinfo .tiles small { font-size: 12px; font-weight: 700; opacity: .65; }
+.setinfo .tiles small { font-size: 12px; line-height: 16px; font-weight: 700; opacity: .65; }   /* fixed: the ★ glyph made its tile's line taller */
 .setinfo .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .setinfo .chip { padding: 4px 10px; border-radius: 99px; background: #ffffff12; font-weight: 750; font-size: 12.5px; white-space: nowrap; }
 /* Title bar buttons: a glass pill (.pb), a segmented switch with counts (.seg3), drop-down menus (.menu). */
@@ -281,7 +283,7 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .cd img.art { object-fit: contain; padding: 10%; box-sizing: border-box; }
 .cd.miss img.art { filter: none; opacity: .28; }
 .cd .num { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: flex-start; padding: 0 0 12px 12px; }
-.cd .num i { font-style: normal; font-weight: 800; padding: 3px 10px; border-radius: 8px; font-size: 15px; background: #000000a6; color: #ffffffd9; box-shadow: inset 0 0 0 1px #ffffff26; backdrop-filter: blur(4px); }
+.cd .num i { font-style: normal; font-weight: 800; padding: 3px 10px; border-radius: 8px; font-size: 15px; background: #000000a6; color: #ffffffd9; box-shadow: inset 0 0 0 1px #ffffff26; }
 /* Flag, ✨ and ×N: a small dark pill inside the card's bottom corner. */
 .cd .bd { position: absolute; right: 10px; bottom: 11px; display: flex; gap: 3px; z-index: 2; }
 .cd .bd span { background: #000b; color: #fff; border-radius: 99px; padding: 1px 5px; font-size: 11px; font-weight: 800; box-shadow: 0 1px 3px #0005; line-height: 1.35; }
@@ -475,6 +477,7 @@ tr[data-card]:hover td { background: #ffcb0514; }
 tr[data-card]:hover td:first-child { box-shadow: inset 3px 0 0 #ffcb05; }
 td { padding: 8px 12px; vertical-align: middle; }
 td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+td.nw { white-space: nowrap; }   /* "12 Dec 17:18" on one line, so the rows stay the same height */
 td img { height: 48px; border-radius: 4px; display: block; box-shadow: 0 3px 8px #0009; }
 td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .callout { background: #ffcb051f; border: 1px solid #ffcb0566; border-radius: 16px; padding: 14px 16px; margin-bottom: 14px; font-size: 14px; line-height: 1.5; }
@@ -552,6 +555,7 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 /* ---------- decks (2026-12-05): blue = in a deck / still to get for one; green stays "in the binder" ---------- */
 .cd .bd .dk { background: #3b7bff; color: #fff; }
 .cd .own.dk { background: #3b7bff; font-size: 16px; }
+.binder .cd .own { top: 8px; right: 8px; }   /* in the binder's tight grid the corner badge stays inside its pocket */
 .cd.miss.indeck img, .cd.miss.indeck .noimg { filter: grayscale(1); opacity: .4; }
 .cd.want .pic { outline: 3px dashed #6f9dff; outline-offset: 3px; }
 .cd.want img, .cd.want .noimg { filter: grayscale(.7); opacity: .45; }
@@ -612,7 +616,7 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .win .copy { white-space: nowrap; }
 /* Favourites (2026-12-08): a heart in the top-right corner of a missing Pokédex pocket; tapped, it turns red and the pocket glows pink. */
 .cd .fav { position: absolute; top: 8px; right: 8px; z-index: 3; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
-  background: #000000a6; box-shadow: inset 0 0 0 1px #ffffff2e; backdrop-filter: blur(4px); cursor: pointer; transition: transform .12s; }
+  background: #000000a6; box-shadow: inset 0 0 0 1px #ffffff2e; cursor: pointer; transition: transform .12s; }
 .cd .fav svg { width: 22px; height: 22px; fill: none; stroke: #ffffffcc; stroke-width: 2; }
 .cd .fav:hover { transform: scale(1.15); }
 .cd .fav.on { background: #fff; box-shadow: 0 4px 14px #ff3b6b88; animation: favpop .35s ease-out; }
