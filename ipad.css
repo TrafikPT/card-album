@@ -4,6 +4,9 @@ header { -webkit-backdrop-filter: blur(18px) saturate(1.4); padding-left: 18px; 
 .tile, table, .sheet, .sec, .dhead, .setlist button { -webkit-backdrop-filter: blur(14px); }
 .rail, .tpop, .menu, #ta, #modal, .snav button, .cnav, #toast.rich { -webkit-backdrop-filter: blur(20px) saturate(1.3); }
 body { -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+/* The deck page fills the iPad's narrower window, with somewhat smaller cards than the Mac's (app.css 2026-12-13). */
+.deckv { flex: 1; } .sec .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.shop .cp { width: 84px; }   /* the shop sheet's pictures: the Mac's 112px leaves the iPad's two columns too little room */
 
 /* Nothing to add or price here (search only looks). */
 #bPar, .rail .add, header .search kbd { display: none; }   /* no Prices, no "＋ New deck" / "＋ New album", no keyboard shortcut */

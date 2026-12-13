@@ -122,6 +122,7 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .top h1 { margin: 0; font-size: 27px; letter-spacing: -.4px; line-height: 1.1; white-space: nowrap; }
 .top .cnt { font-weight: 800; color: #ffcb05; font-size: 17px; white-space: nowrap; }
 .top .grow { flex: 1; }
+.top.two { flex-wrap: wrap; row-gap: 10px; } .top.two .grow { flex-basis: 100%; height: 0; }   /* buttons on a row of their own (twoRows() in app.js) */
 .top .tt { min-width: 0; }
 .top .prog { display: flex; align-items: center; gap: 10px; margin-top: 5px; font-size: 13px; font-weight: 700; color: #f3ece2b3; white-space: nowrap; }
 .top .prog .bar { width: 150px; height: 6px; flex: none; background: #ffffff1a; }
@@ -185,7 +186,7 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .snav button { width: 48px; height: 120px; border-radius: 16px; display: flex; align-items: center; justify-content: center; color: #f3ece2;
   background: #ffffff14; box-shadow: inset 0 0 0 1px #ffffff1c, 0 8px 20px #0006; backdrop-filter: blur(10px); transition: transform .12s, background .12s; }
 .snav button:hover { background: #ffffff26; }
-.snav button[data-pg="1"] { color: #2a1f18; background: linear-gradient(#ffd83d, #ffc400); box-shadow: inset 0 1px 0 #fff8, 0 8px 24px #ffcb0540; }
+.snav button[data-pg] { color: #2a1f18;   /* both ‹ and › yellow (2026-12-13: a grey ‹ looked switched off) */ background: linear-gradient(#ffd83d, #ffc400); box-shadow: inset 0 1px 0 #fff8, 0 8px 24px #ffcb0540; }
 .snav button:active { transform: scale(.95); }
 .snav button:disabled { opacity: 0; cursor: default; }
 .dots { display: flex; align-items: center; justify-content: center; gap: 9px; height: 34px; margin-top: 10px; font-size: 13px; font-weight: 700; color: #f3ece299; }
@@ -387,7 +388,7 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .close:hover { background: #ffffff2e; }
 .win.only .close { top: -14px; right: -14px; background: #fff; color: #222; box-shadow: 0 2px 8px #0008; }
 /* The shop sheet: a missing Pokémon's cheapest cards, two columns of rows (picture, set, number, price). */
-.win.shop { width: min(980px, 94vw); max-height: calc(100vh - 110px); overflow: auto; }
+.win.shop { width: min(1120px, 94vw);   /* card pictures 112px (were 56px) so a card can be matched by eye in a shop (2026-12-13) */ max-height: calc(100vh - 110px); overflow: auto; }
 .win.shop > div { flex: 1; min-width: 0; }
 .shop .hd { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; }
 .shop .hd img { width: 84px; }
@@ -399,7 +400,7 @@ h1 { margin: 6px 0 4px; font-size: 26px; }
 .shop button.row:hover { background: #ffffff1f; }
 .shop .row.first { background: #ffcb051f; box-shadow: inset 0 0 0 1px #ffcb058c; }
 .shop .row.skel { background: linear-gradient(100deg, #ffffff0d 30%, #ffffff1f 50%, #ffffff0d 70%) 0 0 / 300% 100%; animation: shimmer 1.2s linear infinite; }
-.shop .cp { width: 56px; aspect-ratio: 245/337; border-radius: 5px; flex: none; background: #ffffff14; }
+.shop .cp { width: 112px; aspect-ratio: 245/337; border-radius: 5px; flex: none; background: #ffffff14; }
 .shop .mid { flex: 1; min-width: 0; font-size: 15px; }
 .shop .mid .lg { display: block; height: 24px; max-width: 120px; object-fit: contain; object-position: left; margin-bottom: 3px; }
 .shop .mid i { font-style: normal; color: #a9a294; }
@@ -508,7 +509,8 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .gth.on .ck { background: #3ccf6e; box-shadow: none; } .gth.on img { outline: 3px solid #3ccf6e; outline-offset: 1px; }
 .gth .op { display: block; width: 100%; text-align: left; color: inherit; font: inherit; padding: 0; }
 .gth .op:hover img { transform: translateY(-2px); box-shadow: 0 6px 14px #000a; } .gth .op img { transition: transform .15s, box-shadow .15s; }
-.gthumbs .gth .ck { top: 4px; left: 4px; width: 28px; height: 28px; font-size: 17px; border-radius: 8px; cursor: pointer; transition: transform .12s;
+/* A small round tick half outside the card's top-left corner, so the card's name stays readable (2026-12-13; was 28px inside it). */
+.gthumbs .gth .ck { top: -8px; left: -8px; z-index: 2; width: 24px; height: 24px; font-size: 14px; border-radius: 50%; cursor: pointer; transition: transform .12s;
   background: #000000b3; box-shadow: inset 0 0 0 2.5px #fff, 0 2px 6px #000a; }
 .gthumbs .gth.on .ck { background: #3ccf6e; box-shadow: 0 2px 6px #000a; }
 .gbar > div { flex: none; } .ghint, .ggo, .gsw { white-space: nowrap; }
@@ -564,7 +566,10 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .addbar { display: flex; align-items: center; gap: 10px; max-width: 1300px; margin: 0 auto 14px; background: #3b7bffcc; border-radius: 14px; padding: 10px 16px; font-weight: 700; }
 .addbar .grow { flex: 1; }
 /* One deck (beside the side column) */
-.deckv { flex: 1; min-width: 0; }
+/* As wide as the binder screens' column (the window less the side column's 216px and 44px each side), so the side column
+   sits where it does on My cards (2026-12-13: it jumped ~45px left on a deck page). */
+.deckv { flex: 0 1 calc(100% - 304px); min-width: 0; }
+.deckv .dhead, .deckv .sec { max-width: none; }
 /* The deck's header: its star Pokémon in a round face on its Energy colour (--c), the card mix, a ring up to 60, the checks. */
 .dhead { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; max-width: 1500px; margin: 0 auto 16px; padding: 16px 22px; border-radius: 24px; box-sizing: border-box;
   background: #15161ab8; background: linear-gradient(110deg, color-mix(in srgb, var(--c) 40%, transparent), #15161ab8 55%); backdrop-filter: blur(16px); box-shadow: inset 0 0 0 1px #ffffff17, 0 20px 40px -20px #000c; }
@@ -593,9 +598,9 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .sec { background: #15161ab8; backdrop-filter: blur(16px); box-shadow: inset 0 0 0 1px #ffffff14; border-radius: 24px; padding: 14px 20px 20px; margin: 0 auto 16px; max-width: 1500px; box-sizing: border-box; }
 .sec h2 { margin: 0 0 12px; font-size: 19px; } .sec h2 small { color: #ffcb05; margin-left: 8px; font-size: 16px; }
 .sec .hint { margin: 0; }
-.sec .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 22px 14px; margin-bottom: 14px; }
+.sec .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 22px 16px; margin-bottom: 14px; }   /* was 108px: names were cut off (2026-12-13) */
 .sec .cd .pic { height: auto; aspect-ratio: 245/337; }
-.sec .cd .cap { font-size: 12px; }
+.sec .cd .cap { font-size: 13px; }
 .en { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .etile { display: flex; align-items: center; gap: 10px; background: #ffffff14; border-radius: 14px; padding: 8px 14px; font-weight: 800; font-size: 17px; }
 .etile .ic { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 21px; background: var(--t); box-shadow: inset 0 0 0 2px #fff; }
@@ -627,6 +632,32 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .parentv img.favart { width: 44px; height: 44px; object-fit: contain; }
 .parentv img.favart.sm { display: inline-block; width: 30px; height: 30px; vertical-align: middle; margin-right: 8px; }
 .parentv td:has(> .favart.sm) { white-space: nowrap; }
+/* Prices → "🏆 Top by year": shelves (top 5 of each year) or a wall (best of each year), yearBody() in app.js */
+.yhead { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; font-size: 13px; }
+.yband { display: flex; gap: 18px; background: #00000059; border-radius: 16px; padding: 16px 18px; margin-bottom: 12px; }
+.yband .yl { width: 120px; flex: none; display: flex; flex-direction: column; justify-content: center; }
+.yband .yl b { font-size: 40px; letter-spacing: -1px; color: #ffcb05; line-height: 1; }
+.yband .yl span { color: #cbbfae; font-size: 13px; margin-top: 6px; }
+.yrow { display: flex; gap: 14px; flex: 1; align-items: flex-end; }
+.yrow.open { flex-wrap: wrap; row-gap: 18px; }
+.yband:has(.yrow.open) .yl { justify-content: flex-start; padding-top: 10px; }
+.ycd { width: 130px; text-align: center; position: relative; cursor: pointer; }
+.ycd img { width: 130px; aspect-ratio: 245 / 342; object-fit: cover; border-radius: 7px; box-shadow: 0 6px 14px #0008; display: block; transition: transform .12s; }
+.ycd:hover img, .yt:hover img { transform: translateY(-3px); }
+.ycd .md { position: absolute; top: -9px; left: -9px; font-size: 26px; filter: drop-shadow(0 2px 3px #000a); }
+.ycd .pr { display: inline-block; margin-top: 7px; background: #2b7a3d; color: #fff; font-weight: 800; padding: 3px 10px; border-radius: 99px; font-size: 14px; }
+.ycd .nm { display: block; font-size: 12px; color: #e8dfd2; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ymore { align-self: center; margin-left: auto; color: #ffcb05; font-weight: 750; font-size: 13px; white-space: nowrap; padding: 8px 12px; border-radius: 10px; background: #ffffff0f; }
+.ymore:hover { background: #ffffff1f; }
+.ywall { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; }
+.ywall .yt { background: #00000059; border-radius: 16px; padding: 12px 12px 14px; text-align: center; cursor: pointer; position: relative; }
+.ywall .y { font-size: 28px; font-weight: 900; color: #ffcb05; letter-spacing: -.5px; }
+.ywall img { width: 128px; aspect-ratio: 245 / 342; object-fit: cover; border-radius: 7px; box-shadow: 0 6px 14px #0008; margin: 8px auto 6px; display: block; transition: transform .12s; }
+.ywall .nm { font-weight: 700; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ywall .pr { font-size: 18px; font-weight: 900; color: #7ee08f; }
+.ywall .ct { color: #cbbfae; font-size: 11px; margin-top: 3px; }
+.ywall .yt.champ { box-shadow: 0 0 0 2px #ffcb05, 0 0 22px #ffcb0566; }
+.ywall .yt.champ::after { content: '👑'; position: absolute; top: -14px; right: -6px; font-size: 26px; }
 
 /* Prices → "🎯 Goal 1–400" (mockups/goal.html A): the Pokémon still to find as pockets; a set picked shows its cards. */
 .goalbar { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }

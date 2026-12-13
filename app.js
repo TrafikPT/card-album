@@ -125,10 +125,13 @@ function pocket(card, copies, label, opts = {}) {
 // 4 pockets a row (12-pocket pages) when the window is wide enough for the cards to stay nearly as big as with 3
 // (the numbers match --chrome and --aside in app.css).
 function colsNow() {
-  const ch = c => Math.min((innerHeight - CHROME) / 3, (innerWidth - 600 - c * 24) / (2 * c) * 1.37);
+  const ch = c => Math.min((innerHeight - CHROME - (twoRows() ? TWO_ROWS : 0)) / 3, (innerWidth - 600 - c * 24) / (2 * c) * 1.37);
   return ch(4) >= ch(3) * 0.9 ? 4 : 3;
 }
 const CHROME = window.VIEWER ? 290 : 360;          // = --chrome in app.css / ipad.css
+// An album's title bar on a smaller screen (the laptop): its buttons go on their own row under the name, so they don't
+// cover "33 of 103 found · ★ 34 of 141 master set" (2026-12-13); the pages get that row's height less.
+const TWO_ROWS = 64, twoRows = () => !window.VIEWER && view.name === 'album' && innerWidth < 2000;
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => ['album', 'mine', 'dex'].includes(view.name) && render(), 150); });
 // Small drawn icons for the buttons.
@@ -158,9 +161,10 @@ function binderHtml({ title, slots, tabKey, count, ctrl = '', logo, have, total,
   const bar = split || (total ? `<span class="bar"><i style="width:${Math.max(2, Math.min(100, have / total * 100))}%"></i></span>` : '');
   // Slide only when the pages really changed (→ on the last pages, ← on the first ones: nothing moves).
   const moved = view.page !== view.shown, anim = !moved ? '' : turn > 0 ? 'turn-next' : turn < 0 ? 'turn-prev' : ''; turn = 0; view.shown = view.page;
-  return `<div class="wrap" style="--cols:${cols}">
+  const two = twoRows();
+  return `<div class="wrap" style="--cols:${cols}${two ? `;--chrome:${CHROME + TWO_ROWS}px` : ''}">
     ${rail(tabKey)}
-    <div class="col"><div class="top">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<div class="tt ${info && menuOpen === 'info' ? 'popped' : ''}">${info ?`<div class="hn"><h1>${esc(title)}</h1>${info}</div>` : `<h1>${esc(title)}</h1>`}<div class="prog">${bar}<span>${count}</span></div></div>
+    <div class="col"><div class="top ${two ? 'two' : ''}">${logo ? `<img class="logo" src="${logo}.png" alt="">` : ''}<div class="tt ${info && menuOpen === 'info' ? 'popped' : ''}">${info ?`<div class="hn"><h1>${esc(title)}</h1>${info}</div>` : `<h1>${esc(title)}</h1>`}<div class="prog">${bar}<span>${count}</span></div></div>
       <span class="grow"></span>${typeMenu()}${ctrl}</div>
       <div class="row"><div class="snav">${prev}</div><div class="binder ${anim}">${pg(0)}<div class="rings"><i></i><i></i><i></i></div>${pg(1)}</div><div class="snav">${next}</div></div>
       ${pageDots(spreads)}</div></div>`;
@@ -445,7 +449,7 @@ async function openShop(n) {
   const [r, sets] = await Promise.all([api.dexCheap(n).catch(() => null), api.sets('en').catch(() => [])]);
   if (shopFor !== n || !modal.querySelector('.win.shop')) return;      // closed, or another one opened meanwhile
   const S = {}; sets.forEach(s => { S[s.id] = s; });
-  const all = `<div class="ft"><button class="go alt" data-find="${esc(name)}">🔍 All ${r ? r.versions + ' ' : ''}${esc(name)} cards</button>`;
+  const all = `<div class="ft"><button class="go" data-find="${esc(name)}">🔍 All ${r ? r.versions + ' ' : ''}${esc(name)} cards</button>`;
   if (!r || !(r.top || []).length) return show(r ? 'No prices known for its cards' : 'Couldn’t look up prices (no internet?)', all + '</div>');
   const state = c => his.has(`en:${c.id}`) ? 'his' : bought.indexOf(`en:${c.id}`) >= 0 ? 'bought' : '';
   const first = r.top.find(c => !state(c));                           // the cheapest one still to get stands out
@@ -1200,6 +1204,7 @@ function drawParent(loading) {
   if (view.tab === 'give') body = giveBody();
   else if (view.tab === 'fav') body = favBody();
   else if (view.tab === 'goal') body = goalBody();
+  else if (view.tab === 'year') body = yearBody(loading);
   else if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
   else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') {
@@ -1244,16 +1249,52 @@ function drawParent(loading) {
   // The most valuable card by its price each (the table's default order is by total).
   const best = rows.filter(r => r.each != null).sort((a, b) => b.each - a.each)[0];
   const ndiff = new Set(col.copies.map(c => c.db + c.id)).size;
-  app.innerHTML = `<div class="parentv"><h2>Collection overview <span>${loading ? '<i class="spin"></i>Updating prices…' : 'Cardmarket trend prices, refreshed daily'}</span><button data-export="1">Export to spreadsheet</button></h2>
+  // The overview tiles only on Collection (2026-12-13): on the other tabs they pushed the list ~250px down.
+  app.innerHTML = `<div class="parentv">${view.tab !== 'coll' ? `<h2 class="slim">Prices <span>Cardmarket trend prices, refreshed daily</span></h2>` : `<h2>Collection overview <span>${loading ? '<i class="spin"></i>Updating prices…' : 'Cardmarket trend prices, refreshed daily'}</span><button data-export="1">Export to spreadsheet</button></h2>
     <div class="tiles"><div class="tile"><span class="ic">🃏</span><div>${counted('p:cards', col.copies.length)}<span>cards in total</span></div></div>
       <div class="tile"><span class="ic">✦</span><div>${counted('p:diff', ndiff)}<span>different cards</span></div></div>
       <div class="tile val"><span class="ic">€</span><div>${loading ? '<b>…</b>' : `<b data-count="p:total" data-to="${total}" data-eur="1">${eur(total)}</b>`}<span>estimated value</span></div></div>
-      <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>
-    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${favRows().length || view.tab === 'fav' ? `<button class="${view.tab === 'fav' ? 'on' : ''}" data-ptab="fav">❤️ His favourites${favRows().length ? ` <b class="cnt">${favRows().length}</b>` : ''}</button>` : ''}${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}<button class="${view.tab === 'goal' ? 'on' : ''}" data-ptab="goal">🎯 Goal 1–${goalMax()}${goal.pend ? ` <b class="cnt">${goalMiss().length}</b>` : ''}</button></div>
+      <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>`}
+    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${favRows().length || view.tab === 'fav' ? `<button class="${view.tab === 'fav' ? 'on' : ''}" data-ptab="fav">❤️ His favourites${favRows().length ? ` <b class="cnt">${favRows().length}</b>` : ''}</button>` : ''}${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}<button class="${view.tab === 'goal' ? 'on' : ''}" data-ptab="goal">🎯 Goal 1–${goalMax()}${goal.pend ? ` <b class="cnt">${goalMiss().length}</b>` : ''}</button><button class="${view.tab === 'year' ? 'on' : ''}" data-ptab="year">🏆 Top by year</button></div>
       ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum"><option value="dex" ${view.album === 'dex' ? 'selected' : ''}>⭐ Pokédex #1–${DEX_GOAL} · cheapest of each</option>${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
       <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
   if (typing) { const f = $('#pfind'); f.focus(); f.setSelectionRange(at, at); }
+}
+
+// Prices → "🏆 Top by year" (2026-12-13, B + D of mockups/top-year.html): his cards (binder and decks) grouped by their set's
+// release year, newest first, by one copy's price (✨ holo copies at the holo price). A switch, kept in localStorage.yview:
+// 'shelf' = each year's top 5 as pictures ("＋ N more" opens the whole year), 'wall' = each year's most valuable card (👑 = the best of all).
+const yearOpen = new Set();                            // years opened with "＋ N more", while the app runs
+function yearGroups() {
+  const g = {}, ys = {};
+  col.copies.forEach(c => { const k = [c.db, c.id, c.ver].join('|'), r = g[k] = g[k] || { c, n: 0 }; r.n++; });
+  Object.values(g).filter(r => pmatch(r.c.name)).forEach(r => {
+    const y = (setMeta[`${r.c.db}:${r.c.set}`]?.date || '').slice(0, 4) || '?';
+    (ys[y] = ys[y] || []).push({ ...r, each: priceOf(r.c) });
+  });
+  return Object.entries(ys).map(([y, rs]) => ({ y, rs: rs.sort((a, b) => (b.each ?? -1) - (a.each ?? -1)),
+    n: rs.reduce((s, r) => s + r.n, 0), val: rs.reduce((s, r) => s + (r.each || 0) * r.n, 0) }))
+    .sort((a, b) => a.y === '?' ? 1 : b.y === '?' ? -1 : b.y.localeCompare(a.y));
+}
+function yearBody(loading) {
+  const wall = localStorage.yview === 'wall', list = yearGroups(), shown = [];
+  const yname = y => y === '?' ? 'Year unknown' : y, cards = n => `${n} card${n === 1 ? '' : 's'}`;
+  const nm = r => `${esc(r.c.name)}${r.c.ver === 'normal' ? '' : ' ✨'}`, pr = r => loading ? '…' : eur(r.each);
+  const card = (r, i) => { shown.push(`${r.c.db}:${r.c.id}`);
+    return `<div class="ycd" ${cardRow(r.c)}>${pic(r.c, r.c.lang, 'auto')}${i < 3 ? `<span class="md">${['🥇', '🥈', '🥉'][i]}</span>` : ''}<span class="pr">${pr(r)}</span><span class="nm">${nm(r)}</span></div>`; };
+  let body;
+  if (!list.length) body = pfind.trim() ? noMatch() : '<div class="empty">No cards yet. Add some from the Albums side.</div>';
+  else if (wall) {
+    const best = loading ? null : list.reduce((b, l) => (l.rs[0].each || 0) > (b?.rs[0].each || 0) ? l : b, null);
+    body = `<div class="ywall">${list.map(l => { const r = l.rs[0]; shown.push(`${r.c.db}:${r.c.id}`);
+      return `<div class="yt ${l === best ? 'champ' : ''}" ${cardRow(r.c)}><div class="y">${yname(l.y)}</div>${pic(r.c, r.c.lang, 'auto')}<div class="nm">${nm(r)}</div><div class="pr">${pr(r)}</div><div class="ct">${cards(l.n)} · ${loading ? '…' : eur(l.val)}</div></div>`; }).join('')}</div>`;
+  } else body = list.map(l => { const open = yearOpen.has(l.y), more = l.rs.length - 5;
+    return `<div class="yband"><div class="yl"><b>${yname(l.y)}</b><span>${cards(l.n)}<br>worth ${loading ? '…' : eur(l.val)}</span></div>
+      <div class="yrow ${open ? 'open' : ''}">${(open ? l.rs : l.rs.slice(0, 5)).map(card).join('')}${more > 0 ? `<button class="ymore" data-yall="${esc(l.y)}">${open ? '− Top 5 only' : `＋ ${more} more`}</button>` : ''}</div></div>`; }).join('');
+  seq = [...new Set(shown)].map(k => ({ k }));          // the card window's ‹ › go through the cards shown, in order
+  return `<div class="yhead"><div class="seg3"><button class="${wall ? '' : 'on'}" data-yview="shelf">📚 Top 5 of each year</button><button class="${wall ? 'on' : ''}" data-yview="wall">👑 Best of each year</button></div>
+    <span class="muted">By the year his cards' sets came out · one copy's price</span></div>${body}`;
 }
 
 // Prices → "❤️ His favourites": the Pokémon he hearted in the Pokédex that he still hasn't got (in the binder or a deck),
@@ -1447,7 +1488,7 @@ function render() {
   return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset],[data-yview],[data-yall]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
   if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
@@ -1482,6 +1523,8 @@ document.addEventListener('click', ev => {
   else if (d.pdb) { picker.db = d.pdb; drawPicker(); }
   else if (d.add) addAlbum(picker.db, d.add);
   else if (d.ptab) { view.tab = d.ptab; render(); }
+  else if (d.yview) { localStorage.yview = d.yview; drawParent(!view.loaded); }
+  else if (d.yall) { if (!yearOpen.delete(d.yall)) yearOpen.add(d.yall); drawParent(!view.loaded); }
   else if (d.gpick) { const p = col.pending[+d.gpick]; if (!give.pick.delete(p)) give.pick.add(p); drawParent(); }
   else if (d.galt) { const [i, id] = d.galt.split('|'), p = col.pending[+i], a = p.alt.find(x => x.id === id); Object.assign(p, { id: a.id, n: a.n, img: a.img }); delete p.sure; save(); drawParent(); }
   else if (d.garr) { const a = col.arrived = col.arrived || []; if (a.includes(d.garr)) a.splice(a.indexOf(d.garr), 1); else a.push(d.garr); save(); drawParent(); }
