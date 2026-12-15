@@ -1262,10 +1262,11 @@ function drawParent(loading) {
   if (typing) { const f = $('#pfind'); f.focus(); f.setSelectionRange(at, at); }
 }
 
-// Prices → "🏆 Top by year" (2026-12-13, B + D of mockups/top-year.html): his cards (binder and decks) grouped by their set's
-// release year, newest first, by one copy's price (✨ holo copies at the holo price). A switch, kept in localStorage.yview:
-// 'shelf' = each year's top 5 as pictures ("＋ N more" opens the whole year), 'wall' = each year's most valuable card (👑 = the best of all).
-const yearOpen = new Set();                            // years opened with "＋ N more", while the app runs
+// Prices → "🏆 Top by year" (2026-12-13, mockups/top-year.html): two switches, both kept in localStorage.
+// ymode: 'mine' = his cards (binder and decks) grouped by their set's release year, by one copy's price (✨ holo copies at the
+// holo price); 'miss' = each year's most expensive English cards he doesn't have (N1 + N2: api.yearTop, loaded newest year first).
+// yview: 'shelf' = each year's top 5 as pictures ("＋ N more" opens the rest), 'wall' = each year's top card (👑 = the best of all).
+const yearOpen = new Set();                            // years opened with "＋ N more", while the app runs ('m2025' in Not his yet)
 function yearGroups() {
   const g = {}, ys = {};
   col.copies.forEach(c => { const k = [c.db, c.id, c.ver].join('|'), r = g[k] = g[k] || { c, n: 0 }; r.n++; });
@@ -1277,24 +1278,53 @@ function yearGroups() {
     n: rs.reduce((s, r) => s + r.n, 0), val: rs.reduce((s, r) => s + (r.each || 0) * r.n, 0) }))
     .sort((a, b) => a.y === '?' ? 1 : b.y === '?' ? -1 : b.y.localeCompare(a.y));
 }
+// "🛒 Not his yet": the first time main.js checks every English card's price (minutes; years show up as they finish),
+// then each year is kept a week. It goes on when the tab is left, so the cache fills.
+const yearMiss = { got: {}, busy: false, fail: 0, years: [] };
+async function yearMissLoad() {
+  if (yearMiss.busy) return;
+  yearMiss.busy = true;
+  yearMiss.years = [...new Set(Object.keys(setMeta).filter(k => k.startsWith('en:')).map(k => setMeta[k].year).filter(Boolean))].sort((a, b) => b - a);
+  for (const y of yearMiss.years) {
+    if (yearMiss.got[y]) continue;
+    yearMiss.next = y; yearMissRedraw();
+    try { yearMiss.got[y] = await api.yearTop(y); } catch { yearMiss.fail++; }
+  }
+  yearMiss.busy = false; yearMiss.next = null; yearMissRedraw();
+}
+const yearMissRedraw = () => { if (view.name === 'parent' && view.tab === 'year' && localStorage.ymode === 'miss' && !modal.classList.contains('on')) drawParent(!view.loaded); };
+function yearMissGroups() {
+  const own = new Set(col.copies.map(c => `${c.db}:${c.id}`));
+  return yearMiss.years.filter(y => yearMiss.got[y]).map(y => ({ y: String(y), from: yearMiss.got[y].n,
+    rs: yearMiss.got[y].top.filter(c => !own.has(`${c.db}:${c.id}`) && pmatch(c.name)).map(c => ({ c, each: c.p, n: 1 })) })).filter(l => l.rs.length);
+}
 function yearBody(loading) {
-  const wall = localStorage.yview === 'wall', list = yearGroups(), shown = [];
-  const yname = y => y === '?' ? 'Year unknown' : y, cards = n => `${n} card${n === 1 ? '' : 's'}`;
-  const nm = r => `${esc(r.c.name)}${r.c.ver === 'normal' ? '' : ' ✨'}`, pr = r => loading ? '…' : eur(r.each);
+  const wall = localStorage.yview === 'wall', miss = localStorage.ymode === 'miss', shown = [];
+  if (miss && !yearMiss.started) { yearMiss.started = true; setTimeout(yearMissLoad); }
+  const list = miss ? yearMissGroups() : yearGroups(), pend = new Set((col.pending || []).map(p => `${p.db}:${p.id}`));
+  const yname = y => y === '?' ? 'Year unknown' : y, cards = n => `${n.toLocaleString('en-GB')} card${n === 1 ? '' : 's'}`;
+  const nm = r => `${esc(r.c.name)}${r.c.ver && r.c.ver !== 'normal' ? ' ✨' : ''}`, pr = r => loading && !miss ? '…' : eur(r.each);
+  const where = r => miss ? `<span class="st">${esc(r.c.setName)} · ${esc(r.c.n)}</span>` : '';
+  const bought = r => miss && pend.has(`${r.c.db}:${r.c.id}`) ? '<span class="bt">📬 bought</span>' : '';
   const card = (r, i) => { shown.push(`${r.c.db}:${r.c.id}`);
-    return `<div class="ycd" ${cardRow(r.c)}>${pic(r.c, r.c.lang, 'auto')}${i < 3 ? `<span class="md">${['🥇', '🥈', '🥉'][i]}</span>` : ''}<span class="pr">${pr(r)}</span><span class="nm">${nm(r)}</span></div>`; };
+    return `<div class="ycd" ${cardRow(r.c)}>${pic(r.c, r.c.lang || 'en', 'auto')}${bought(r)}${i < 3 ? `<span class="md">${['🥇', '🥈', '🥉'][i]}</span>` : ''}<span class="pr ${miss ? 'miss' : ''}">${pr(r)}</span><span class="nm">${nm(r)}</span>${where(r)}</div>`; };
+  const left = yearMiss.years.filter(y => !yearMiss.got[y]).length;
+  const note = !miss ? "By the year his cards' sets came out · one copy's price"
+    : yearMiss.busy ? `<i class="spin"></i>Checking the price of every English card, newest year first: ${yearMiss.next || '…'} now, ${left} year${left === 1 ? '' : 's'} to go. The first time takes several minutes; then it's kept a week.`
+    : `English cards he doesn't have (binder or decks), by the year their set came out · Cardmarket trend${yearMiss.fail ? ` · ${yearMiss.fail} year${yearMiss.fail === 1 ? '' : 's'} couldn't be checked (offline?)` : ''}`;
   let body;
-  if (!list.length) body = pfind.trim() ? noMatch() : '<div class="empty">No cards yet. Add some from the Albums side.</div>';
+  if (!list.length) body = pfind.trim() ? noMatch() : miss ? '' : '<div class="empty">No cards yet. Add some from the Albums side.</div>';
   else if (wall) {
-    const best = loading ? null : list.reduce((b, l) => (l.rs[0].each || 0) > (b?.rs[0].each || 0) ? l : b, null);
+    const best = loading && !miss ? null : list.reduce((b, l) => (l.rs[0].each || 0) > (b?.rs[0].each || 0) ? l : b, null);
     body = `<div class="ywall">${list.map(l => { const r = l.rs[0]; shown.push(`${r.c.db}:${r.c.id}`);
-      return `<div class="yt ${l === best ? 'champ' : ''}" ${cardRow(r.c)}><div class="y">${yname(l.y)}</div>${pic(r.c, r.c.lang, 'auto')}<div class="nm">${nm(r)}</div><div class="pr">${pr(r)}</div><div class="ct">${cards(l.n)} · ${loading ? '…' : eur(l.val)}</div></div>`; }).join('')}</div>`;
-  } else body = list.map(l => { const open = yearOpen.has(l.y), more = l.rs.length - 5;
-    return `<div class="yband"><div class="yl"><b>${yname(l.y)}</b><span>${cards(l.n)}<br>worth ${loading ? '…' : eur(l.val)}</span></div>
-      <div class="yrow ${open ? 'open' : ''}">${(open ? l.rs : l.rs.slice(0, 5)).map(card).join('')}${more > 0 ? `<button class="ymore" data-yall="${esc(l.y)}">${open ? '− Top 5 only' : `＋ ${more} more`}</button>` : ''}</div></div>`; }).join('');
+      return `<div class="yt ${l === best ? 'champ' : ''}" ${cardRow(r.c)}><div class="y">${yname(l.y)}</div>${pic(r.c, r.c.lang || 'en', 'auto')}<div class="nm">${nm(r)}</div>${where(r)}<div class="pr">${pr(r)}</div>${miss ? '' : `<div class="ct">${cards(l.n)} · ${loading ? '…' : eur(l.val)}</div>`}</div>`; }).join('')}</div>`;
+  } else body = list.map(l => { const key = (miss ? 'm' : '') + l.y, open = yearOpen.has(key), more = l.rs.length - 5;
+    return `<div class="yband"><div class="yl"><b>${yname(l.y)}</b><span>${miss ? `the most expensive<br>of ${cards(l.from)}` : `${cards(l.n)}<br>worth ${loading ? '…' : eur(l.val)}`}</span></div>
+      <div class="yrow ${open ? 'open' : ''}">${(open ? l.rs : l.rs.slice(0, 5)).map(card).join('')}${more > 0 ? `<button class="ymore" data-yall="${esc(key)}">${open ? '− Top 5 only' : `＋ ${more} more`}</button>` : ''}</div></div>`; }).join('');
   seq = [...new Set(shown)].map(k => ({ k }));          // the card window's ‹ › go through the cards shown, in order
-  return `<div class="yhead"><div class="seg3"><button class="${wall ? '' : 'on'}" data-yview="shelf">📚 Top 5 of each year</button><button class="${wall ? 'on' : ''}" data-yview="wall">👑 Best of each year</button></div>
-    <span class="muted">By the year his cards' sets came out · one copy's price</span></div>${body}`;
+  return `<div class="yhead"><div class="seg3"><button class="${miss ? '' : 'on'}" data-ymode="mine">⭐ His cards</button><button class="${miss ? 'on' : ''}" data-ymode="miss">🛒 Not his yet</button></div>
+    <div class="seg3"><button class="${wall ? '' : 'on'}" data-yview="shelf">📚 Top 5 of each year</button><button class="${wall ? 'on' : ''}" data-yview="wall">👑 Best of each year</button></div>
+    <span class="muted">${note}</span></div>${body}`;
 }
 
 // Prices → "❤️ His favourites": the Pokémon he hearted in the Pokédex that he still hasn't got (in the binder or a deck),
@@ -1488,7 +1518,7 @@ function render() {
   return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset],[data-yview],[data-yall]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset],[data-yview],[data-ymode],[data-yall]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
   if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
@@ -1524,6 +1554,7 @@ document.addEventListener('click', ev => {
   else if (d.add) addAlbum(picker.db, d.add);
   else if (d.ptab) { view.tab = d.ptab; render(); }
   else if (d.yview) { localStorage.yview = d.yview; drawParent(!view.loaded); }
+  else if (d.ymode) { localStorage.ymode = d.ymode; drawParent(!view.loaded); }
   else if (d.yall) { if (!yearOpen.delete(d.yall)) yearOpen.add(d.yall); drawParent(!view.loaded); }
   else if (d.gpick) { const p = col.pending[+d.gpick]; if (!give.pick.delete(p)) give.pick.add(p); drawParent(); }
   else if (d.galt) { const [i, id] = d.galt.split('|'), p = col.pending[+i], a = p.alt.find(x => x.id === id); Object.assign(p, { id: a.id, n: a.n, img: a.img }); delete p.sure; save(); drawParent(); }

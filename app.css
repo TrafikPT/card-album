@@ -633,7 +633,7 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .parentv img.favart.sm { display: inline-block; width: 30px; height: 30px; vertical-align: middle; margin-right: 8px; }
 .parentv td:has(> .favart.sm) { white-space: nowrap; }
 /* Prices → "🏆 Top by year": shelves (top 5 of each year) or a wall (best of each year), yearBody() in app.js */
-.yhead { display: flex; align-items: center; gap: 14px; margin: 0 0 14px; font-size: 13px; }
+.yhead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 14px; font-size: 13px; }
 .yband { display: flex; gap: 18px; background: #00000059; border-radius: 16px; padding: 16px 18px; margin-bottom: 12px; }
 .yband .yl { width: 120px; flex: none; display: flex; flex-direction: column; justify-content: center; }
 .yband .yl b { font-size: 40px; letter-spacing: -1px; color: #ffcb05; line-height: 1; }
@@ -646,6 +646,10 @@ td .noimg { width: 35px; height: 48px; border-radius: 4px; font-size: 0; }
 .ycd:hover img, .yt:hover img { transform: translateY(-3px); }
 .ycd .md { position: absolute; top: -9px; left: -9px; font-size: 26px; filter: drop-shadow(0 2px 3px #000a); }
 .ycd .pr { display: inline-block; margin-top: 7px; background: #2b7a3d; color: #fff; font-weight: 800; padding: 3px 10px; border-radius: 99px; font-size: 14px; }
+.ycd .pr.miss { background: #b8860b; }
+.ycd .st, .ywall .st { display: block; font-size: 11px; color: #cbbfae; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ycd .bt { position: absolute; top: 6px; right: 6px; background: #ffcb05; color: #2a2116; font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 99px; }
+.yhead .muted .spin { margin-right: 6px; }
 .ycd .nm { display: block; font-size: 12px; color: #e8dfd2; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ymore { align-self: center; margin-left: auto; color: #ffcb05; font-weight: 750; font-size: 13px; white-space: nowrap; padding: 8px 12px; border-radius: 10px; background: #ffffff0f; }
 .ymore:hover { background: #ffffff1f; }
