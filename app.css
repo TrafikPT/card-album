@@ -41,7 +41,8 @@ body.parent #bg::after { opacity: .1; }
 
 /* Quick-add buttons under search results, and the "Added" note */
 /* They lie over the bottom of the card's picture and show when the mouse is on the card (bottom: price row + caption + 12px). */
-.res { position: relative; }
+.res { position: relative; min-width: 0; }
+.res > .cd { width: 100%; }
 .res .qa { position: absolute; left: 12px; right: 12px; bottom: 70px; z-index: 4; display: flex; gap: 8px; opacity: 0; transform: translateY(6px); transition: opacity .14s, transform .14s; pointer-events: none; }
 .res:hover .qa, .res .qa:focus-within { opacity: 1; transform: none; pointer-events: auto; }
 .res .qa button { flex: 1; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 850; font-size: 15px; color: #2a1f18; box-shadow: 0 6px 16px #000a; }
@@ -54,6 +55,10 @@ body.parent #bg::after { opacity: .1; }
 .pchip.dear { color: #2a1f18; background: linear-gradient(#ffe066, #ffc400); box-shadow: none; }
 .pchip.h { background: linear-gradient(120deg, #ff7ad933, #7afcff33, #fff6a033); }
 .pchip.wait { color: #f3ece280; }
+#searchCost { flex: none; margin-left: 10px; padding-left: 20px; border-left: 1px solid #ffffff40; font-weight: 800; font-size: 13px; color: #e3ddd5; }
+#searchCost strong { display: block; font-size: 23px; color: #ffcb05; line-height: 1.2; }
+.top:has(#searchCost) .tt { overflow: hidden; }
+.top:has(#searchCost) h1, .top:has(#searchCost) .prog span { overflow: hidden; text-overflow: ellipsis; }
 .top .yours { color: #3ccf6e; }
 /* Loading: grey shimmering cards instead of an empty sheet. */
 .res.skel .pic { background: linear-gradient(100deg, #ffffff0d 30%, #ffffff1f 50%, #ffffff0d 70%) 0 0 / 300% 100%; box-shadow: none; animation: shimmer 1.2s linear infinite; }

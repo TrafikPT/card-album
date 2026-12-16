@@ -642,11 +642,17 @@ $('#q').addEventListener('keydown', ev => {
 // Enter or "All N cards →" opens the full results; ↑↓ pick a suggestion; Esc or a click elsewhere closes the panel.
 let taN = 0;
 function closeTa() { taN++; $('#ta')?.remove(); document.body.classList.remove('ta-on'); }
+// Keep broad queries bounded, but include every result when comparing Pokémon.
+async function searchCards(q) {
+  const hits = await api.search(q).catch(() => []);
+  const key = plain(q.trim());
+  return DEX.some(name => plain(name) === key) ? hits : hits.slice(0, 200);
+}
 async function suggest(q) {
   const n = ++taN, low = plain(q);
   const mons = DEX.map((name, i) => ({ name, n: i + 1, k: plain(name).startsWith(low) ? 0 : plain(name).includes(low) ? 1 : 2 })).filter(x => x.k < 2).sort((a, b) => a.k - b.k || a.n - b.n).slice(0, 3);
   drawTa(q, mons, null, null);
-  const [r, sets] = await Promise.all([api.search(q).catch(() => []), findSets(q).catch(() => [])]);
+  const [r, sets] = await Promise.all([searchCards(q), findSets(q).catch(() => [])]);
   if (n !== taN) return;
   const cards = r.slice(0, 6).map(c => ({ ...c, db: 'en' }));
   cards.forEach(c => { seen[`${c.db}:${c.id}`] = c; });
@@ -690,7 +696,7 @@ async function runSearch(q) {
   searchShow = 'all'; closeTa();
   view = { name: 'search', q, results: null, sets: [] }; window.scrollTo(0, 0); render();
   if ($('#q').value.trim() !== q) $('#q').value = q;   // only when it came from a button: rewriting it while typing ate a typed space
-  const [r, sets] = await Promise.all([api.search(q).catch(() => []), findSets(q)]);
+  const [r, sets] = await Promise.all([searchCards(q), findSets(q)]);
   if (view.name === 'search' && view.q === q && !view.set) { view.results = r.map((c, i) => ({ ...c, db: 'en', i })); view.sets = sets; render(); loadResultPrices(); }
 }
 // A set picked in the search: all its cards, shown like search results (the binder is not opened).
@@ -711,6 +717,8 @@ async function loadResultPrices() {
     try { await loadPrices(chunk[0].db, chunk.map(c => c.id)); } catch { /* offline: leave "…" */ }
     chunk.forEach(c => { const k = `${c.db}:${c.id}`; prices[k] = prices[k] || { p: null, ph: null }; });
     if (view !== v) return;
+    const cost = $('#searchCost');
+    if (cost) cost.innerHTML = missingCost(v.results);
     document.querySelectorAll('[data-pr]').forEach(el => { const c = v.results.find(x => `${x.db}:${x.id}` === el.dataset.pr); if (c) el.innerHTML = priceChips(c); });
   }
   if (view === v && ['dear', 'cheap'].includes(searchSort)) render();   // re-sort now that all prices are in
@@ -729,6 +737,24 @@ const SORT_BY = {
   dear: (a, b) => (priceOfResult(b) ?? -1) - (priceOfResult(a) ?? -1) || a.i - b.i,
   cheap: (a, b) => (priceOfResult(a) ?? 1e9) - (priceOfResult(b) ?? 1e9) || a.i - b.i,
 };
+
+// Use the full search even when Mine or Missing is selected.
+function missingCost(cards) {
+  let total = 0, missing = 0, unknown = 0;
+  for (const c of cards) {
+    if (ownsResult(c)) continue;
+    missing++;
+    const p = prices[`${c.db}:${c.id}`];
+    if (!p) return '<strong>…</strong>Loading prices…';
+    const price = Math.min(p.p ?? Infinity, p.rev ? p.ph ?? Infinity : Infinity);
+    if (Number.isFinite(price)) total += price;
+    else unknown++;
+  }
+  if (!missing) return '<strong>€0.00</strong>Complete';
+  if (unknown === missing) return `<strong>–</strong>${missing} unpriced`;
+  const label = unknown ? `Missing subtotal · ${unknown} unpriced` : `To complete · ${missing} missing`;
+  return `<strong>${eur(total)}</strong>${label}`;
+}
 
 function renderSearch() {
   const sets = view.sets || [], inSet = view.set, r = view.results && (inSet ? view.results.filter(found) : view.results);   // a set's list: the 🔍 box
@@ -758,8 +784,9 @@ function renderSearch() {
     return;
   }
   const setBtn = s => `<button data-sset="${esc(s.db)}:${esc(s.id)}"><span class="lg">${s.logo ? `<img src="${s.logo}.png">` : s.symbol ? `<img src="${s.symbol}.png">` : s.db === 'ja' ? FLAG.ja : ''}</span><span>${esc(s.name)}<small>${s.db === 'ja' ? FLAG.ja + ' ' + esc(s.id) + ' · ' : ''}${s.year ? s.year + ' · ' : ''}${s.official || s.total} cards</small></span><span class="go3">›</span></button>`;
+  const cost = !window.VIEWER && r?.length ? `<div id="searchCost" title="Lowest displayed price per card missing from your binder across all search results">${missingCost(r)}</div>` : '';
   const count = r ? [sets.length && `${sets.length} set${sets.length > 1 ? 's' : ''}`, `${r.length} cards`].filter(Boolean).join(' · ') + yours : 'Searching…';
-  app.innerHTML = addBar + `<div class="top">${back('data-go="shelf"', 'Back to the albums')}<div class="tt"><h1>“${esc(view.q)}”</h1><div class="prog"><span>${count}</span></div></div><span class="grow"></span>${sortSel}</div>
+  app.innerHTML = addBar + `<div class="top">${back('data-go="shelf"', 'Back to the albums')}<div class="tt"><h1>“${esc(view.q)}”</h1><div class="prog"><span>${count}</span></div></div>${cost}<span class="grow"></span>${sortSel}</div>
     ${sets.length ? `<div class="setlist">${sets.map(setBtn).join('')}</div>` : ''}
     ${r && !r.length && sets.length ? '' : `<div class="sheet"><div class="grid">${shown ? (shown.map(c => resultCard(c, `${c.n} · ${c.setName}${c.year ? ' · ' + c.year : ''}`)).join('') + none || '<p class="hint">No cards or sets found. Japanese cards are found by their set.</p>') : skeleton(10)}</div></div>`}`;
 }
