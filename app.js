@@ -982,14 +982,31 @@ function packItems() {
     return it;
   });
 }
+// Each typed card's price (the version picked: normal or ✨ holo), looked up once in the background; "…" until it comes.
+const packPrice = x => { const p = prices[`${pack.db}:${x.card.id}`]; return !p ? undefined : (x.holo ? p.ph : p.p) ?? null; };
+function packLoadPrices(items) {
+  pack.asked = pack.asked || new Set();
+  const ids = [...new Set(items.filter(x => x.card && !prices[`${pack.db}:${x.card.id}`] && !pack.asked.has(x.card.id)).map(x => x.card.id))];
+  if (!ids.length) return;
+  ids.forEach(id => pack.asked.add(id));
+  const p = pack;
+  loadPrices(p.db, ids).catch(() => {}).then(() => { if (pack === p && modal.querySelector('.pack')) packRefresh(); });
+}
+function packRefresh() {
+  const p = packParts();
+  modal.querySelector('.pack .tiles').innerHTML = p.tiles; modal.querySelector('.pack .foot').innerHTML = p.foot;
+}
 function packParts() {
   const items = packItems(), ok = items.filter(x => x.card), fresh = ok.filter(x => !x.had).length;
+  packLoadPrices(items);
+  const priced = ok.map(packPrice), worth = priced.reduce((s, v) => s + (v || 0), 0), waiting = priced.some(v => v === undefined);
+  const priceLine = x => { const v = packPrice(x); return `<div class="pp ${v >= 5 ? 'dear' : ''}">${v === undefined ? '…' : v === null ? 'no price' : (x.holo ? '✨ ' : '') + eur(v)}</div>`; };
   const tiles = items.map(x => x.card
     ? `<div class="t ${x.holo ? 'holo' : ''}">${pic({ ...x.card, db: pack.db }, pack.lang)}<span class="tag ${x.had ? 'dup' : 'new'}">${x.had ? 'has it' : 'NEW'}</span>
-        <button class="x" data-pkx="${x.i}">✕</button><div class="nm">${esc(x.card.n)} · ${esc(x.card.name)}</div>
+        <button class="x" data-pkx="${x.i}">✕</button><div class="nm">${esc(x.card.n)} · ${esc(x.card.name)}</div>${priceLine(x)}
         <div class="vs"><button class="${x.holo ? '' : 'on'}" data-pkv="${x.i}">Normal</button><button class="${x.holo ? 'on' : ''}" data-pkv="${x.i}" data-h="1">✨ Holo</button></div></div>`
     : `<div class="t bad"><div class="noimg"><b>?</b>No. ${esc(x.n)}<br>isn't in this set</div><button class="x" data-pkx="${x.i}">✕</button></div>`).join('');
-  const foot = ok.length ? `<button class="go" data-pkgo="1">⭐ Put ${ok.length} card${ok.length > 1 ? 's' : ''} in the binder</button><span>${fresh} new · ${ok.length - fresh} already in the binder</span>` : '';
+  const foot = ok.length ? `<button class="go" data-pkgo="1">⭐ Put ${ok.length} card${ok.length > 1 ? 's' : ''} in the binder</button><span>${fresh} new · ${ok.length - fresh} already in the binder · worth ${waiting ? '…' : eur(worth)}</span>` : '';
   return { tiles, foot };
 }
 function drawPack() {
@@ -1003,8 +1020,7 @@ function drawPack() {
   modal.classList.add('on');
   const inp = $('#pkq'); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
   inp.addEventListener('input', () => {
-    pack.text = inp.value; const p = packParts();
-    modal.querySelector('.pack .tiles').innerHTML = p.tiles; modal.querySelector('.pack .foot').innerHTML = p.foot;
+    pack.text = inp.value; packRefresh();
   });
   inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') addPack(); });
 }
