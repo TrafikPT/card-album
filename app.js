@@ -32,7 +32,9 @@ async function pendingDex() {
   for (const db of ['en', 'ja']) { const ids = [...new Set(need.filter(p => p.db === db).map(p => p.id))]; if (ids.length) await loadInfo(db, ids); }
   return new Set([].concat(...l.map(p => info[`${p.db}:${p.id}`]?.dex || [])));
 }
-const takePending = (db, id) => { const l = col.pending || [], i = l.findIndex(p => p.db === db && p.id === id); if (i > -1) l.splice(i, 1); return i > -1; };
+// Copy source: 'pull' (default, packs/promos), 'sealed' (precon/battle deck, c.sealed = deck box name), or 'bought' (Cardmarket single, c.bought = true).
+const copySrc = c => c.sealed ? 'sealed' : c.bought ? 'bought' : 'pull';
+const takePending = (db, id) => { const l = col.pending || [], i = l.findIndex(p => p.db === db && p.id === id); return i > -1 ? l.splice(i, 1)[0] : null; };
 const albumHave = a => new Set(col.copies.filter(c => c.db === a.db && c.set === a.id && c.main && !c.deck).map(c => c.id)).size;
 // Albums in the side tabs: only those with at least one of his cards in the binder, plus the one open now
 // (so a new album can be filled). Empty albums stay in the collection file, just hidden.
@@ -833,12 +835,15 @@ modal.addEventListener('touchend', ev => {
 }, { passive: true });
 async function openCard(db, id) {
   const brief = seen[`${db}:${id}`]; if (!brief) return;
-  cur = { db, card: { ...brief, db }, detail: null }; pick.ver = 'normal';
+  const mine0 = col.copies.filter(c => c.db === db && c.id === id);
+  cur = { db, card: { ...brief, db }, detail: null, pver: mine0.length && mine0.every(c => c.ver === 'reverse') ? 'reverse' : 'normal' }; pick.ver = 'normal';
   // A new copy goes to the deck open behind the window, else to a deck that wants it once the binder has one, else the binder.
   const wants = col.decks.find(d => wantOf(d, db, id));
   pick.dest = view.name === 'deck' ? view.id : wants && binderOf(db, id).length ? wants.id : '';
   drawCard();
-  // Details with the price, which is fetched again when older than a day (offline: the last one known).
+  // Load daily history in parallel so the card window's price graph upgrades automatically once days accumulate.
+  if (valHist === null && api.history) api.history().then(h => { valHist = h || {}; if (cur && cur.card.id === id) drawCard(); }).catch(() => {});
+  // Details with the price (and Cardmarket averages), refreshed when older than a day (offline: the last one known).
   try { cur.detail = prices[`${db}:${id}`] = await api.card(db, id, DAY); } catch { /* offline: the window still works for removing copies */ }
   if (cur && cur.card.id === id) drawCard();
 }
@@ -881,6 +886,109 @@ document.addEventListener('mousemove', ev => {
   });
   tiltEv = ev;
 });
+let cardChartCtx = null;
+// Card window inline price + trend graph (option A of mockups/card-price-graph.html).
+// Uses real daily snapshots from history.json once >= 5 days exist for this card; before that (and for unowned cards),
+// plots Cardmarket's 30d / 7d / 1d / trend averages that TCGdex already returns on every card call.
+function cardPriceBox(db, card, p, mine, ago) {
+  cardChartCtx = null;
+  const hasHolo = !!(p && p.rev), ver = hasHolo && cur.pver === 'reverse' ? 'reverse' : 'normal';
+  const nowP = !p ? null : ver === 'reverse' ? p.ph : p.p;
+  const lowP = !p ? null : ver === 'reverse' ? p.lowh : p.low;
+  const a30 = !p ? null : ver === 'reverse' ? p.a30h : p.a30;
+  const a7 = !p ? null : ver === 'reverse' ? p.a7h : p.a7;
+  const a1 = !p ? null : ver === 'reverse' ? p.a1h : p.a1;
+  const hk = `${db}:${card.id}|${ver}`, hist = valHist || {};
+  const dpts = Object.keys(hist).sort().filter(d => hist[d]?.cards && hist[d].cards[hk] != null)
+    .map(d => ({ lbl: fmtDay(d), full: fmtDay(d), v: hist[d].cards[hk] }));
+  const today = dayKey(Date.now());
+  if (dpts.length && nowP != null && nowP > 0 && !(hist[today]?.cards && hist[today].cards[hk] != null)) dpts.push({ lbl: 'Now', full: fmtDay(today), v: nowP });
+  const daily = dpts.length >= 5 ? dpts.slice(-30) : null;
+  const avgPts = !daily && p ? [
+    a30 > 0 ? { lbl: '30d', full: '30-day avg', v: a30 } : null,
+    a7 > 0 ? { lbl: '7d', full: '7-day avg', v: a7 } : null,
+    a1 > 0 ? { lbl: '1d', full: '1-day avg', v: a1 } : null,
+    nowP > 0 ? { lbl: 'Now', full: 'Trend now', v: nowP } : null,
+  ].filter(Boolean) : [];
+  const pts = daily || avgPts, hasGraph = pts.length >= 2;
+  const base = hasGraph ? pts[0].v : null, last = hasGraph ? pts[pts.length - 1].v : null;
+  const pct = base && base >= 0.01 && last != null ? ((last - base) / base) * 100 : null;
+  const pctHtml = pct == null ? '' : Math.abs(pct) < 0.5 ? '<span class="pchg flat">— 0%</span>'
+    : `<span class="pchg ${pct > 0 ? 'up' : 'dn'}">${pct > 0 ? '▲ +' : '▼ '}${Math.abs(pct).toFixed(Math.abs(pct) >= 10 ? 0 : 1)}%</span>`;
+  const paid = mine.find(x => x.c.ver === ver && x.c.paid != null)?.c.paid;
+  const subParts = [
+    lowP > 0 ? `Low ${eur(lowP)}` : null,
+    daily ? (paid != null ? `Paid ${eur(paid)}` : `${daily.length}d history`) : (a30 > 0 ? `30d avg ${eur(a30)}` : null),
+  ].filter(Boolean);
+  const topCtrl = hasHolo
+    ? `<span class="pver"><button class="${ver === 'normal' ? 'on' : ''}" data-pver="normal">Normal</button><button class="${ver === 'reverse' ? 'on' : ''}" data-pver="reverse">✨ Holo</button></span>`
+    : '<span class="plbl">Normal</span>';
+  let graphHtml = '';
+  if (!p) {
+    graphHtml = '<div class="pempty">Loading trend…</div>';
+  } else if (hasGraph) {
+    const W = 246, H = 76, pL = 18, pR = 18, pT = 18, pB = 18;
+    const vals = pts.map(x => x.v);
+    const minV = Math.min(...vals), maxV = Math.max(...vals), span = maxV - minV;
+    const pad = span > 0 ? span * 0.28 : Math.max(0.05, maxV * 0.25);
+    const lo = Math.max(0, minV - pad), hi = maxV + pad;
+    const xOf = i => pL + (i / (pts.length - 1)) * (W - pL - pR);
+    const yOf = v => pT + (1 - (v - lo) / (hi - lo)) * (H - pT - pB);
+    const stroke = ver === 'reverse' ? '#7afcff' : '#ffcb05';
+    const line = pts.map((pt, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(pt.v).toFixed(1)}`).join(' ');
+    const area = `${line} L${xOf(pts.length - 1).toFixed(1)},${H - pB} L${xOf(0).toFixed(1)},${H - pB} Z`;
+    const shortEur = v => v >= 10 ? `€${Math.round(v)}` : `€${v.toFixed(2)}`;
+    const refY = daily && paid != null && paid >= lo && paid <= hi ? yOf(paid) : (!daily ? yOf(pts[0].v) : null);
+    const refColor = daily && paid != null ? '#c4b5fd88' : '#ffffff1a';
+    const marks = daily
+      ? `<circle cx="${xOf(pts.length - 1).toFixed(1)}" cy="${yOf(last).toFixed(1)}" r="4" fill="${stroke}" stroke="#1c1d22" stroke-width="1.8"/>
+         <text x="${xOf(0).toFixed(1)}" y="${H - 3}" text-anchor="start" fill="#f3ece266" font-size="9.5" font-weight="700">${esc(pts[0].lbl)}</text>
+         <text x="${xOf(Math.floor(pts.length / 2)).toFixed(1)}" y="${H - 3}" text-anchor="middle" fill="#f3ece266" font-size="9.5" font-weight="700">${esc(pts[Math.floor(pts.length / 2)].lbl)}</text>
+         <text x="${xOf(pts.length - 1).toFixed(1)}" y="${H - 3}" text-anchor="end" fill="#f3ece266" font-size="9.5" font-weight="700">Now</text>`
+      : pts.map((pt, i) => {
+          const isLast = i === pts.length - 1;
+          return `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(pt.v).toFixed(1)}" r="${isLast ? 4.2 : 3}" fill="${isLast ? stroke : '#f3ece2'}" stroke="#1c1d22" stroke-width="1.8"/>
+            <text x="${xOf(i).toFixed(1)}" y="${(yOf(pt.v) - 7).toFixed(1)}" text-anchor="middle" fill="${isLast ? stroke : '#f3ece2aa'}" font-size="9.5" font-weight="750">${shortEur(pt.v)}</text>
+            <text x="${xOf(i).toFixed(1)}" y="${H - 3}" text-anchor="middle" fill="#f3ece266" font-size="9.5" font-weight="700">${esc(pt.lbl)}</text>`;
+        }).join('');
+    graphHtml = `<svg id="cardChart" viewBox="0 0 ${W} ${H}">
+      <defs><linearGradient id="cgFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${stroke}" stop-opacity=".34"/><stop offset="100%" stop-color="${stroke}" stop-opacity="0"/></linearGradient></defs>
+      ${refY != null ? `<line x1="${pL}" y1="${refY.toFixed(1)}" x2="${W - pR}" y2="${refY.toFixed(1)}" stroke="${refColor}" stroke-dasharray="3 3"/>` : ''}
+      <path d="${area}" fill="url(#cgFill)"/>
+      <path d="${line}" fill="none" stroke="${stroke}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+      ${marks}
+      <g class="cchov" style="display:none"><line class="ccl" y1="${pT}" y2="${H - pB}" stroke="${stroke}" stroke-opacity=".55" stroke-dasharray="2 3"/><circle class="ccd" r="4.6" fill="${stroke}" stroke="#1c1d22" stroke-width="2"/></g>
+    </svg><div class="ptip" id="cardTip"></div>`;
+    cardChartCtx = { pts, xOf, yOf, W, pL, pR };
+  } else {
+    graphHtml = `<div class="pempty">${nowP != null ? 'No 30-day trend yet' : 'No Cardmarket price'}</div>`;
+  }
+  const srcText = daily ? `Cardmarket daily history · ${daily.length} days${ago ? ' · ' + ago : ''}`
+    : hasGraph ? `Cardmarket trend & averages${ago ? ' · ' + ago : ''}`
+    : `Cardmarket trend price${ago ? ' · ' + ago : ''}`;
+  return `<div class="pbox${ver === 'reverse' ? ' h' : ''}"><div class="pleft"><div class="ptop">${topCtrl}${pctHtml}</div><div class="pval">${p ? eur(nowP) : '…'}</div>${subParts.length ? `<div class="psub">${esc(subParts.join(' · '))}</div>` : ''}</div><div class="pgraph">${graphHtml}</div></div><div class="src">${srcText}</div>`;
+}
+function wireCardChart() {
+  const svg = $('#cardChart'), tip = $('#cardTip'), ctx = cardChartCtx;
+  if (!svg || !tip || !ctx) return;
+  const hov = svg.querySelector('.cchov'), ln = svg.querySelector('.ccl'), dot = svg.querySelector('.ccd');
+  const box = svg.parentElement;
+  const show = ev => {
+    const r = svg.getBoundingClientRect(), rx = ((ev.clientX - r.left) / r.width) * ctx.W;
+    const t = Math.max(0, Math.min(1, (rx - ctx.pL) / (ctx.W - ctx.pL - ctx.pR)));
+    const i = Math.round(t * (ctx.pts.length - 1)), pt = ctx.pts[i];
+    const cx = ctx.xOf(i), cy = ctx.yOf(pt.v);
+    hov.style.display = '';
+    ln.setAttribute('x1', cx.toFixed(1)); ln.setAttribute('x2', cx.toFixed(1));
+    dot.setAttribute('cx', cx.toFixed(1)); dot.setAttribute('cy', cy.toFixed(1));
+    tip.textContent = `${pt.full} · ${eur(pt.v)}`;
+    tip.classList.add('on');
+    const px = 14 + (cx / ctx.W) * r.width, tw = tip.offsetWidth / 2, bw = box.clientWidth;
+    tip.style.left = `${Math.max(tw + 6, Math.min(bw - tw - 6, px)).toFixed(0)}px`;
+  };
+  svg.addEventListener('mousemove', show);
+  svg.addEventListener('mouseleave', () => { hov.style.display = 'none'; tip.classList.remove('on'); });
+}
 function drawCard() {
   const { db, card, detail } = cur, mine = col.copies.map((c, i) => ({ c, i })).filter(x => x.c.db === db && x.c.id === card.id);
   const vers = [['normal', 'Normal'], ...(!detail || detail.rev ? [['reverse', '✨ Holo']] : [])];
@@ -904,13 +1012,21 @@ function drawCard() {
   const tags = [kind && TYPE_ICON[kind] && `<span><i class="ti" style="--t:${tint}">${typeSvg(kind, 14)}</i>${kind === 'Lightning' ? 'Electric' : kind}</span>`,
     detail?.stage && `<span>${esc(detail.stage.replace(/(\D)(\d)/, '$1 $2'))}</span>`, detail?.cat === 'Energy' && '<span>Energy</span>',
     detail?.rarity && detail.rarity !== 'None' && `<span><i class="rd" style="background:${rarityColor(detail.rarity)}"></i>${esc(detail.rarity)}</span>`].filter(Boolean).join('');
-  const p = prices[`${db}:${card.id}`], holo = !p || p.rev;
-  const tiles = `<div class="ptile"><small>Normal</small><b>${p ? eur(p.p) : '…'}</b></div>${holo ? `<div class="ptile h"><small>✨ Holo</small><b>${p ? eur(p.ph) : '…'}</b></div>` : ''}`;
+  const p = prices[`${db}:${card.id}`];
   const ago = p?.at ? (Date.now() - p.at < DAY ? 'updated today' : `updated ${addedOn(p.at).replace(/ \d\d:\d\d$/, '')}`) : '';
-  // Each copy: flag, language, version and date, then where it is (📖 Binder | each deck), and a bin.
+  const priceHtml = cardPriceBox(db, card, p, mine, ago);
+  // Each copy: flag, language, version, Pull/Sealed/Single source pill, date, where it is (📖 Binder | each deck), and a bin.
   const whereSeg = (c, i) => decks.length > 3 ? where(c, i) : `<div class="seg3">${[null, ...decks].map(d => `<button class="${(d ? d.id : undefined) === c.deck ? 'on' : ''}" data-mv="${i}" data-to="${d ? esc(d.id) : ''}">${d ? '🎴 ' + esc(d.name) : '📖 Binder'}</button>`).join('')}</div>`;
-  const copyRow = ({ c, i }) => `<div class="copy2"><span class="fl">${FLAG[c.lang] || c.lang}</span><div class="g"><b>${LANG_NAME[c.lang] || c.lang}</b><small>${c.ver === 'normal' ? 'Normal' : '✨ Holo'}${c.at ? ' · added ' + addedOn(c.at).replace(/ \d\d:\d\d$/, '') : ''}</small></div>
+  const copyRow = ({ c, i }) => {
+    const s = copySrc(c);
+    const srcInfo = s === 'sealed' ? (typeof c.sealed === 'string' ? c.sealed : 'Sealed deck')
+      : s === 'bought' ? [c.order && `Order …${c.order}`, c.paid != null && `${eur(c.paid)} paid`].filter(Boolean).join(' · ') : '';
+    const srcCls = s === 'sealed' ? 'seal' : s === 'bought' ? 'buy' : 'pull';
+    const srcLbl = s === 'sealed' ? '🎴 Sealed' : s === 'bought' ? '🛒 Single' : '✨ Pull';
+    const srcBtn = `<button class="stag ${srcCls}" data-csrc="${i}" title="Click to switch Pull → Sealed → Single">${srcLbl}</button>`;
+    return `<div class="copy2"><span class="fl">${FLAG[c.lang] || c.lang}</span><div class="g"><b>${LANG_NAME[c.lang] || c.lang} ${srcBtn}</b><small>${c.ver === 'normal' ? 'Normal' : '✨ Holo'}${c.at ? ' · added ' + addedOn(c.at).replace(/ \d\d:\d\d$/, '') : ''}${srcInfo ? ' · ' + esc(srcInfo) : ''}</small></div>
     ${decks.length ? whereSeg(c, i) : ''}<button class="del" data-rm="${i}" title="Remove this copy">${ICON.trash}</button></div>`;
+  };
   const vprice = v => !p ? '' : v === 'normal' ? eur(p.p) : eur(p.ph);
   const pend = view.name === 'parent' ? pendingOf(db, card.id) : [];   // bought, not given: only ever shown in Prices, never on his side
   modal.innerHTML = `${cardNav()}<div class="win card" style="--tint:${tint}"><button class="close" data-close="1">${ICON.x}</button>
@@ -918,7 +1034,7 @@ function drawCard() {
     <div class="info">
       <div class="eb">${al.logo ? `<img src="${al.logo}.png" alt="">` : ''}${esc(setName)}${setName ? ' · ' : ''}No. ${esc(card.n)}${al.official ? ` / ${al.official}` : ''}</div>
       <h3>${esc(card.name)}</h3>${tags ? `<div class="tags">${tags}</div>` : ''}
-      <div class="ptiles">${tiles}</div><div class="src">Cardmarket trend price${ago ? ' · ' + ago : ''}</div>
+      ${priceHtml}
       ${pend.length ? `<div class="gpend"><span>📬</span><div><b>Bought, not given yet</b><small>Order …${esc(pend[0].order)} · ${eur(pend[0].paid)} paid${pend.length > 1 ? ` · ${pend.length} copies` : ''}</small></div>
         <button data-ggive="one">➜ Give it to him</button></div>` : ''}
       ${mine.length ? `<h5>${decks.length ? 'Where are they?' : 'In the binder'} · ${mine.length}</h5>` + mine.map(copyRow).join('') : ''}
@@ -930,16 +1046,18 @@ function drawCard() {
       ${dexN && !window.VIEWER && DEX[dexN - 1] ? moreBtn(dexN) : ''}
       <button class="go2" data-stick="1">${destDeck ? `🎴 Put it in ${esc(destDeck.name)}` : mine.some(x => !x.c.deck) ? `${ICON.plus} Add another copy` : '⭐ Put it in the binder'}</button>
     </div></div>`;
+  wireCardChart();
   modal.classList.add('on');
 }
 const LANG_NAME = { en: 'English', it: 'Italiano', es: 'Español', pt: 'Português', fr: 'Français', de: 'Deutsch', ja: '日本語' };
 const rarityColor = r => ['#9aa7b4', '#9aa7b4', '#3ccf6e', '#3d9be9', '#5fc6e8', '#c766c9', '#ffcb05', '#ff5fa2'][rarityRank(r)];
 // Adds one physical card to the collection (and its set to the shelf if it isn't there yet).
-async function addCopy(db, id, lang, ver, detail, later, deck) {   // later: the caller saves once at the end; deck: a deck's id
+async function addCopy(db, id, lang, ver, detail, later, deck, meta) {   // later: the caller saves once at the end; deck: a deck's id; meta: { bought, order, paid }
   const d = detail || await api.card(db, id), set = await getSet(db, d.set);
   const idx = set.cards.findIndex(c => c.id === id);
   if (!col.albums.some(a => a.db === db && a.id === set.id)) col.albums.push({ db, id: set.id, name: set.name, logo: set.logo, official: set.official });
   const copy = { db, id, set: set.id, n: d.n, name: d.name, img: d.img, dex: d.dex, rarity: d.rarity, main: idx > -1 && idx < set.official, lang, ver, at: Date.now() };
+  if (meta && meta.bought) { copy.bought = true; if (meta.order) copy.order = meta.order; if (meta.paid != null) copy.paid = meta.paid; }
   col.copies.push(copy);
   if (deck) putInDeck(copy, deck);
   if (!later) await save();
@@ -950,7 +1068,8 @@ async function stick() {
   const deck = deckById(pick.dest) ? pick.dest : null;
   let d; try { d = await addCopy(cur.db, cur.card.id, pick.lang[cur.db], pick.ver, cur.detail, false, deck); } catch { return noNet(); }
   const copy = col.copies[col.copies.length - 1];
-  if (takePending(cur.db, cur.card.id)) save();   // the card from an order he's now been given: off "To give"
+  const pm = takePending(cur.db, cur.card.id);
+  if (pm) { copy.bought = true; if (pm.order) copy.order = pm.order; if (pm.paid != null) copy.paid = pm.paid; save(); }   // from an order he's now been given: tag bought & off "To give"
   if (deck) toast(`🎴 ${d.name} went into ${deckById(deck).name}`); else addedNote(d, copy);
   delete view.shop; await render(); drawCard();   // the shopping list is worked out again without that card
 }
@@ -958,17 +1077,19 @@ async function stick() {
 async function quickAdd(db, id, ver, btn) {   // international cards as English, Japanese as Japanese
   btn.disabled = true;
   let d; try { d = await addCopy(db, id, db === 'ja' ? 'ja' : 'en', ver); } catch { btn.disabled = false; return noNet(); }
-  if (takePending(db, id)) save();
-  addedNote(d, col.copies[col.copies.length - 1]);
+  const copy = col.copies[col.copies.length - 1];
+  const pm = takePending(db, id);
+  if (pm) { copy.bought = true; if (pm.order) copy.order = pm.order; if (pm.paid != null) copy.paid = pm.paid; save(); }
+  addedNote(d, copy);
   await render();
 }
 
 // "📦 Add by number" (on a set picked in the search): type the numbers printed on the cards, add them all at once.
 // The typed text is the only state: clicking ✨ Holo or ✕ under a card rewrites it (150 ↔ 150h).
-let pack = null;   // { db, set, text, lang, busy }
+let pack = null;   // { db, set, text, lang, busy, pmode: 'bought'|'prize'|'none', pprice }
 async function openPack(db, id) {
   let set; try { set = await getSet(db, id); } catch { return noNet(); }
-  pack = { db, set, text: '', lang: pick.lang[db] };
+  pack = { db, set, text: '', lang: pick.lang[db], pmode: 'bought', pprice: localStorage.packPrice || '6.00' };
   drawPack();
 }
 const packNo = s => /^\d+$/.test(s) ? String(+s) : s.toLowerCase();   // 004 = 4; TG05 = tg05
@@ -1013,7 +1134,9 @@ function drawPack() {
   const { set, db } = pack, { tiles, foot } = packParts();
   modal.innerHTML = `<div class="win pack"><button class="close" data-close="1">✕</button>
     <div class="hd">${set.logo ? `<img src="${set.logo}.png" alt="">` : ''}<div><h3>📦 Add by number</h3><small>${esc(set.name)} · ${set.official} cards</small></div></div>
-    <div class="row"><span class="lbl">Language</span><div class="pick">${LANGS[db].map(l => `<button class="${l === pack.lang ? 'on' : ''}" data-pkl="${l}">${FLAG[l]}</button>`).join('')}</div></div>
+    <div class="row"><span class="lbl">Language</span><div class="pick">${LANGS[db].map(l => `<button class="${l === pack.lang ? 'on' : ''}" data-pkl="${l}">${FLAG[l]}</button>`).join('')}</div>
+      <div class="pklog-inline"><span class="lbl">Pack</span><div class="vseg"><button class="${pack.pmode === 'bought' ? 'on' : ''}" data-pkm="bought">🛒 Bought</button><button class="${pack.pmode === 'prize' ? 'on' : ''}" data-pkm="prize">🏆 Won</button><button class="${pack.pmode === 'none' ? 'on' : ''}" data-pkm="none">Not a pack</button></div>
+        ${pack.pmode === 'bought' ? `<label class="pkcost">€<input id="pkp" type="number" step="0.01" min="0" value="${esc(pack.pprice)}"></label>` : ''}</div></div>
     <div class="row"><span class="lbl">Numbers</span><input id="pkq" value="${esc(pack.text)}" placeholder="e.g. 4 25 63 150h" autocomplete="off" spellcheck="false"></div>
     <div class="hint">The number at the bottom of each card, with spaces between. Add <b>h</b> for a holo (150h), or click ✨ Holo under the card.</div>
     <div class="tiles">${tiles}</div><div class="foot">${foot}</div></div>`;
@@ -1023,6 +1146,8 @@ function drawPack() {
     pack.text = inp.value; packRefresh();
   });
   inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') addPack(); });
+  const pkp = $('#pkp');
+  if (pkp) pkp.addEventListener('input', () => { pack.pprice = pkp.value; localStorage.packPrice = pkp.value; });
 }
 function packEdit(i, tok) {   // tok null: drop that number
   const t = packToks(); if (tok == null) t.splice(i, 1); else t[i] = tok;
@@ -1040,12 +1165,17 @@ async function addPack() {
     }
   } catch { /* offline: keep the ones already added */ }
   pack.busy = false;
+  if (done && pack.pmode !== 'none') {
+    const packs = col.packs = col.packs || [];
+    const paid = pack.pmode === 'prize' ? 0 : +(parseFloat(pack.pprice) || 0).toFixed(2);
+    packs.push({ id: 'pk' + Date.now(), at: Date.now(), set: pack.set.id, setName: pack.set.name, n: 1, paid, prize: pack.pmode === 'prize' });
+  }
   if (done) await save();
   delete view.shop; await render();
   pack.text = done < ok.length ? ok.slice(done).map(x => x.tok).join(' ') : '';
   drawPack();
   if (done < ok.length) return alert(`Only ${done} of ${ok.length} cards were added: couldn't reach the card database. The others are still in the box; try again when the internet is back.`);
-  toast(`⭐ ${done} card${done > 1 ? 's' : ''} added`);
+  toast(`⭐ ${done} card${done > 1 ? 's' : ''} added${pack.pmode !== 'none' ? (pack.pmode === 'prize' ? ' · 🏆 won pack logged' : ' · 1 bought pack logged') : ''}`);
 }
 
 // A short note at the bottom. o.img: the card's picture with a green ✓; o.sub: a second line; o.undo: an "Undo" button.
@@ -1127,10 +1257,12 @@ async function loadPrices(db, ids) { Object.entries(await api.cards(db, ids, DAY
 
 async function renderParent() {
   const t = ++tick; view.tab = view.tab || 'coll'; seq = [];   // arrows in the card window only from Collection and To give (drawParent / giveBody fill seq)
+  if (valHist === null && api.history) valHist = await api.history().catch(() => ({}));
   if (!view.loaded) {
     drawParent(true);
     for (const db of ['en', 'ja']) { const ids = [...new Set(col.copies.filter(c => c.db === db).map(c => c.id))]; if (ids.length) await loadPrices(db, ids); }
     if (t !== tick) return; view.loaded = true;
+    saveValSnap();
   }
   if (view.tab === 'shop' && col.albums.length) {
     view.album = view.album || 'dex';
@@ -1197,9 +1329,19 @@ function dexShopRun(force) {
 
 function collectionRows() {
   const g = {};
-  col.copies.forEach(c => { const k = [c.db, c.id, c.lang, c.ver].join('|'), r = g[k] = g[k] || { c, n: 0, at: 0 }; r.n++; r.at = Math.max(r.at, c.at || 0); });
+  col.copies.forEach(c => {
+    const src = copySrc(c);
+    const k = [c.db, c.id, c.lang, c.ver, src].join('|');
+    const r = g[k] = g[k] || { c, n: 0, at: 0, src, bought: src === 'bought', sealed: c.sealed || null, order: c.order || null, paid: 0, hasPaid: false };
+    r.n++; r.at = Math.max(r.at, c.at || 0);
+    if (c.order && !r.order) r.order = c.order;
+    if (c.sealed && !r.sealed) r.sealed = c.sealed;
+    if (c.paid != null) { r.paid += c.paid; r.hasPaid = true; }
+  });
   const album = c => col.albums.find(a => a.db === c.db && a.id === c.set)?.name || c.set;
-  return Object.values(g).map(({ c, n, at }) => ({ c, n, at: at || null, album: album(c), each: priceOf(c), tot: (priceOf(c) || 0) * n })).sort((a, b) => b.tot - a.tot);
+  return Object.values(g).map(({ c, n, at, src, bought, sealed, order, paid, hasPaid }) => ({
+    c, n, at: at || null, album: album(c), src, bought, sealed, order, paid: hasPaid ? +paid.toFixed(2) : null, each: priceOf(c), tot: (priceOf(c) || 0) * n
+  })).sort((a, b) => b.tot - a.tot);
 }
 // When a card was added (the newest copy of it), e.g. "5 Dec 14:32"; the year only when it isn't this year.
 const addedOn = t => !t ? '' : new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
@@ -1210,7 +1352,7 @@ const rarityPill = r => r && r !== 'None' ? `<span class="rpill"><i style="backg
 // One sort per tab, kept in localStorage. Columns: key, header, value, 'r' for number columns (right-aligned, high first).
 const PCOLS = {
   coll: [['name', 'Card', r => r.c.name], ['album', 'Album', r => r.album], ['no', 'No.', r => r.c.n], ['rarity', 'Rarity', r => r.c.rarity],
-    ['lang', 'Lang', r => r.c.lang], ['ver', 'Version', r => r.c.ver], ['at', 'Added', r => r.at, 'r'], ['copies', 'Copies', r => r.n, 'r'], ['each', 'Each', r => r.each, 'r'], ['tot', 'Total', r => r.tot, 'r']],
+    ['lang', 'Lang', r => r.c.lang], ['ver', 'Version', r => r.c.ver], ['src', 'Source', r => r.src === 'sealed' ? 'Sealed' : r.src === 'bought' ? 'Single' : 'Pull'], ['at', 'Added', r => r.at, 'r'], ['copies', 'Copies', r => r.n, 'r'], ['each', 'Each', r => r.each, 'r'], ['tot', 'Total', r => r.tot, 'r']],
   shop: [['name', 'Card', c => c.name], ['no', 'No.', c => c.n], ['rarity', 'Rarity', c => c.rarity], ['p', 'Price', c => c.p, 'r'], ['ph', '✨ Holo', c => c.ph, 'r']],
   dex: [['dex', '#', c => c.dex], ['name', 'Card', c => c.name], ['set', 'Set · No.', c => c.setName], ['rarity', 'Rarity', c => c.rarity], ['p', 'Cheapest', c => c.p, 'r'], ['versions', 'Versions', c => c.versions, 'r']],
   fav: [['dex', '#', r => r.n], ['name', 'Pokémon', r => r.name], ['at', 'Picked', r => r.at, 'r'], ['card', 'Cheapest card', r => r.best?.setName], ['rarity', 'Rarity', r => r.best?.rarity], ['p', 'Price', r => r.p, 'r']],
@@ -1237,7 +1379,7 @@ function setPriceSort(k) {
 const cardRow = c => { seen[`${c.db}:${c.id}`] = { db: c.db, id: c.id, n: c.n, name: c.name, img: c.img }; return `data-card="${esc(c.db)}:${esc(c.id)}"`; };
 
 // The name filter above the Prices tables (both tabs); kept while the app runs, the box shows it.
-let pfind = '';
+let pfind = '', csrc = 'all';
 const pmatch = name => !pfind.trim() || plain(name || '').includes(plain(pfind.trim()));
 const noMatch = () => `<div class="empty">No card called “${esc(pfind.trim())}” here.</div>`;
 function drawParent(loading) {
@@ -1248,16 +1390,29 @@ function drawParent(loading) {
   else if (view.tab === 'fav') body = favBody();
   else if (view.tab === 'goal') body = goalBody();
   else if (view.tab === 'year') body = yearBody(loading);
+  else if (view.tab === 'val') body = valueBody(loading);
   else if (!col.copies.length) body = `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
-  else if (view.tab === 'coll' && !rows.some(r => pmatch(r.c.name))) body = noMatch();
   else if (view.tab === 'coll') {
-    const shown = sortPriceRows('coll', rows.filter(r => pmatch(r.c.name)));
+    const bySrc = rows.filter(r => csrc === 'all' || r.src === csrc);
+    const shown = sortPriceRows('coll', bySrc.filter(r => pmatch(r.c.name)));
+    const pullN = col.copies.filter(c => copySrc(c) === 'pull').length;
+    const sealN = col.copies.filter(c => copySrc(c) === 'sealed').length;
+    const buyN = col.copies.filter(c => copySrc(c) === 'bought').length;
+    const subTot = shown.reduce((s, r) => s + r.tot, 0), subN = shown.reduce((s, r) => s + r.n, 0);
+    const bar = `<div class="cbar"><div class="vseg src"><button class="${csrc === 'all' ? 'on' : ''}" data-cflt="all">All <b>${col.copies.length}</b></button><button class="${csrc === 'pull' ? 'on' : ''}" data-cflt="pull">✨ Pulls <b>${pullN}</b></button><button class="${csrc === 'sealed' ? 'on' : ''}" data-cflt="sealed">🎴 Sealed <b>${sealN}</b></button><button class="${csrc === 'bought' ? 'on' : ''}" data-cflt="bought">🛒 Singles <b>${buyN}</b></button></div>
+      <span class="muted">${csrc !== 'all' || pfind.trim() ? `Showing ${subN} card${subN === 1 ? '' : 's'} · ${loading ? '…' : eur(subTot)}` : 'Click any card to edit its copies or switch Pull / Sealed / Single.'}</span></div>`;
     // The card window's ‹ › step through the table in the order shown (a card in two rows, e.g. two languages, once).
     const at = cur && modal.classList.contains('on') ? seqAt() : -1, open = cur && `${cur.db}:${cur.card.id}`;
     seq = [...new Set(shown.map(r => `${r.c.db}:${r.c.id}`))].map(k => ({ k }));
     if (at > -1 && seqAt() < 0) seq.splice(at, 0, { k: open });   // its last copy just removed in the card window: the arrows go on from its place
-    body = `<table>${priceHead('coll')}
+    const srcCell = r => r.src === 'sealed'
+      ? `<span class="stag seal" title="${esc(typeof r.sealed === 'string' ? r.sealed : 'Sealed deck')}">🎴 Sealed</span>`
+      : r.src === 'bought'
+      ? `<span class="stag buy" title="${r.paid != null ? `Paid ${eur(r.paid)}` : 'Bought single'}">🛒 ${r.order ? '…' + esc(r.order) : 'Single'}</span>`
+      : '<span class="stag pull">✨ Pull</span>';
+    body = !shown.length ? bar + (pfind.trim() ? noMatch() : `<div class="empty">No ${csrc === 'bought' ? 'bought single' : csrc === 'sealed' ? 'sealed deck' : 'pulled'} cards yet.</div>`) : `${bar}<table>${priceHead('coll')}
     ${shown.map(r => `<tr ${cardRow(r.c)}><td>${pic(r.c, r.c.lang)}</td><td><b>${esc(r.c.name)}</b></td><td class="muted">${esc(r.album)}</td><td>${esc(r.c.n)}</td><td>${rarityPill(r.c.rarity)}</td><td>${FLAG[r.c.lang] || r.c.lang}</td><td>${r.c.ver === 'normal' ? '<span class="muted">Normal</span>' : '<span class="vpill">✨ Holo</span>'}</td>
+      <td>${srcCell(r)}</td>
       <td class="r muted nw">${addedOn(r.at)}</td><td class="r">${r.n}</td><td class="r">${loading ? '…' : eur(r.each)}</td><td class="r tot"><b>${loading ? '…' : eur(r.tot)}</b></td></tr>`).join('')}</table>`;
   }
   else {
@@ -1298,11 +1453,609 @@ function drawParent(loading) {
       <div class="tile"><span class="ic">✦</span><div>${counted('p:diff', ndiff)}<span>different cards</span></div></div>
       <div class="tile val"><span class="ic">€</span><div>${loading ? '<b>…</b>' : `<b data-count="p:total" data-to="${total}" data-eur="1">${eur(total)}</b>`}<span>estimated value</span></div></div>
       <div class="tile best" ${best && !loading ? cardRow(best.c) : ''}>${best && !loading ? `${pic(best.c, best.c.lang)}<div><span>Most valuable</span><b class="nm">${esc(best.c.name)}</b><span>${esc(best.album)} · ${FLAG[best.c.lang] || ''} · <em>${eur(best.each)}</em></span></div>` : '<div><b>…</b><span>most valuable</span></div>'}</div></div>`}
-    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${favRows().length || view.tab === 'fav' ? `<button class="${view.tab === 'fav' ? 'on' : ''}" data-ptab="fav">❤️ His favourites${favRows().length ? ` <b class="cnt">${favRows().length}</b>` : ''}</button>` : ''}${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}<button class="${view.tab === 'goal' ? 'on' : ''}" data-ptab="goal">🎯 Goal 1–${goalMax()}${goal.pend ? ` <b class="cnt">${goalMiss().length}</b>` : ''}</button><button class="${view.tab === 'year' ? 'on' : ''}" data-ptab="year">🏆 Top by year</button></div>
+    <div class="ptabs"><div class="seg3"><button class="${view.tab === 'coll' ? 'on' : ''}" data-ptab="coll">Collection</button><button class="${view.tab === 'shop' ? 'on' : ''}" data-ptab="shop">Wish list</button>${favRows().length || view.tab === 'fav' ? `<button class="${view.tab === 'fav' ? 'on' : ''}" data-ptab="fav">❤️ His favourites${favRows().length ? ` <b class="cnt">${favRows().length}</b>` : ''}</button>` : ''}${col.pending?.length || view.tab === 'give' ? `<button class="${view.tab === 'give' ? 'on' : ''}" data-ptab="give">📬 To give${col.pending?.length ? ` <b class="cnt">${col.pending.length}</b>` : ''}</button>` : ''}<button class="${view.tab === 'goal' ? 'on' : ''}" data-ptab="goal">🎯 Goal 1–${goalMax()}${goal.pend ? ` <b class="cnt">${goalMiss().length}</b>` : ''}</button><button class="${view.tab === 'year' ? 'on' : ''}" data-ptab="year">🏆 Top by year</button><button class="${view.tab === 'val' ? 'on' : ''}" data-ptab="val">📈 Value</button></div>
       ${view.tab === 'shop' && col.albums.length ? `<select id="shopAlbum"><option value="dex" ${view.album === 'dex' ? 'selected' : ''}>⭐ Pokédex #1–${DEX_GOAL} · cheapest of each</option>${col.albums.map(a => `<option value="${esc(a.db)}:${esc(a.id)}" ${view.album === `${a.db}:${a.id}` ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
         ${col.decks.length ? `<optgroup label="Decks">${col.decks.map(d => `<option value="deck:${esc(d.id)}" ${view.album === `deck:${d.id}` ? 'selected' : ''}>🎴 ${esc(d.name)}</option>`).join('')}</optgroup>` : ''}</select>` : ''}
-      <input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}"></div>${body}</div>`;
+      ${view.tab === 'val' ? '' : `<input type="search" id="pfind" placeholder="Filter by name…" value="${esc(pfind)}">`}</div>${body}</div>`;
+  if (view.tab === 'val') wireValueChart();
   if (typing) { const f = $('#pfind'); f.focus(); f.setSelectionRange(at, at); }
+}
+
+// Prices → "📈 Value" (mockups/value-over-time.html B): collection value and card count over time.
+// Past dates before the first daily snapshot are backfilled from each copy's "at" date at the earliest known price;
+// from today onwards a daily snapshot (history.json: { val, n, cards }) is recorded whenever Prices loads so Cardmarket
+// price moves are tracked separately from newly added cards.
+let valHist = null, valCtx = null;
+const dayKey = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const fmtDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
+const cardPriceKey = c => `${c.db}:${c.id}|${c.ver}`;
+
+function saveValSnap() {
+  if (!api.saveSnapshot || !col.copies.length) return;
+  const cards = {}; let val = 0;
+  col.copies.forEach(c => { const p = priceOf(c); if (p != null) { cards[cardPriceKey(c)] = +p.toFixed(2); val += p; } });
+  const keys = Object.keys(cards);
+  if (!keys.length) return;
+  const day = dayKey(Date.now()), snap = { val: +val.toFixed(2), n: col.copies.length, cards };
+  if (!valHist) valHist = {};
+  const prev = valHist[day];
+  if (prev && prev.val === snap.val && prev.n === snap.n && Object.keys(prev.cards || {}).length === keys.length) return;
+  valHist[day] = snap;
+  api.saveSnapshot(day, snap).catch(() => {});
+}
+
+function valueSeries() {
+  const hist = valHist || {}, snapDays = Object.keys(hist).sort(), firstSnap = snapDays[0] || null;
+  const today = dayKey(Date.now());
+  const rows = collectionRows();
+  const best = rows.filter(r => r.each != null).sort((a, b) => b.each - a.each)[0];
+  const topKey = best ? `${best.c.db}:${best.c.id}` : '';
+  const unitPrice = (c, snap) => {
+    const k = cardPriceKey(c);
+    if (snap && snap.cards && snap.cards[k] != null) return snap.cards[k];
+    return priceOf(c) || 0;
+  };
+  const baseSnap = firstSnap ? hist[firstSnap] : null;
+  const byDay = {};
+  const copiesOnDay = {};
+  col.copies.forEach(c => {
+    const k = c.at ? dayKey(c.at) : (firstSnap || today);
+    const p = unitPrice(c, k < (firstSnap || '') ? baseSnap : hist[k]);
+    const isTop = `${c.db}:${c.id}` === topKey;
+    const s = copySrc(c);
+    const b = byDay[k] || (byDay[k] = {
+      addN: 0, addPullN: 0, addSealN: 0, addBoughtN: 0,
+      addVal: 0, addValEx: 0, addPullVal: 0, addPullValEx: 0, addSealVal: 0, addBoughtVal: 0, addPaid: 0,
+      cards: []
+    });
+    b.addN++; b.addVal += p; if (!isTop) b.addValEx += p;
+    if (s === 'bought') {
+      b.addBoughtN++; b.addBoughtVal += p;
+      if (c.paid != null) b.addPaid += c.paid;
+    } else if (s === 'sealed') {
+      b.addSealN++; b.addSealVal += p;
+    } else {
+      b.addPullN++; b.addPullVal += p; if (!isTop) b.addPullValEx += p;
+    }
+    b.cards.push({ c, p, isTop, src: s, sealed: c.sealed || null, order: c.order || null, paid: c.paid ?? null });
+    (copiesOnDay[k] = copiesOnDay[k] || []).push(c);
+  });
+  const packsByDay = {};
+  (col.packs || []).forEach(pk => {
+    const k = pk.at ? dayKey(pk.at) : today;
+    const b = packsByDay[k] || (packsByDay[k] = { n: 0, prize: 0, paid: 0, sN: 0, sFree: 0, sPaid: 0 });
+    if (pk.kind === 'sealed') {
+      b.sN += pk.n || 1;
+      if (pk.prize) b.sFree += pk.n || 1;
+      b.sPaid += pk.paid || 0;
+    } else {
+      b.n += pk.n || 1;
+      if (pk.prize) b.prize += pk.n || 1;
+      b.paid += pk.paid || 0;
+    }
+  });
+  const allDates = [...Object.keys(byDay), ...Object.keys(packsByDay), ...snapDays, today].sort();
+  const firstDay = allDates[0] || today, lastDay = allDates[allDates.length - 1] || today;
+
+  const owned = [];
+  const series = [];
+  let vAll = 0, vAllEx = 0, vPull = 0, vPullEx = 0, vSeal = 0, vBought = 0, vPaid = 0, vPackPaid = 0, vSealPaid = 0;
+  let nAll = 0, nPull = 0, nSeal = 0, nBought = 0, nPacks = 0, nPrize = 0, nSealDecks = 0, nSealFree = 0;
+  let lastSnap = null;
+  for (let d = new Date(firstDay + 'T12:00:00'); dayKey(d) <= lastDay; d.setDate(d.getDate() + 1)) {
+    const k = dayKey(d), b = byDay[k], s = hist[k], pk = packsByDay[k];
+    if (copiesOnDay[k]) copiesOnDay[k].forEach(c => owned.push(c));
+    if (pk) {
+      nPacks += pk.n; nPrize += pk.prize; vPackPaid += pk.paid;
+      nSealDecks += pk.sN; nSealFree += pk.sFree; vSealPaid += pk.sPaid;
+    }
+    if (b) {
+      b.cards.sort((a, z) => z.p - a.p);
+      vAll += b.addVal; vAllEx += b.addValEx;
+      vPull += b.addPullVal; vPullEx += b.addPullValEx;
+      vSeal += b.addSealVal;
+      vBought += b.addBoughtVal; vPaid += b.addPaid;
+      nAll += b.addN; nPull += b.addPullN; nSeal += b.addSealN; nBought += b.addBoughtN;
+    }
+    let val = vAll, valEx = vAllEx, pull = vPull, pullEx = vPullEx, sealed = vSeal, bought = vBought, n = nAll;
+    if (s || k === today || lastSnap) {
+      const snap = s || (k === today ? null : lastSnap);
+      if (s) lastSnap = s;
+      let tAll = 0, tPull = 0, tSeal = 0, tBought = 0, tTop = 0;
+      owned.forEach(c => {
+        const up = unitPrice(c, snap), cs = copySrc(c);
+        tAll += up;
+        if (`${c.db}:${c.id}` === topKey) tTop += up;
+        if (cs === 'bought') tBought += up; else if (cs === 'sealed') tSeal += up; else tPull += up;
+      });
+      val = s && !owned.length ? s.val : tAll;
+      pull = tPull; sealed = tSeal; bought = tBought;
+      valEx = Math.max(0, val - tTop);
+      pullEx = Math.max(0, pull - (best && best.src === 'pull' ? tTop : 0));
+      n = owned.length || (s ? s.n : 0);
+    }
+    const pickTop = fn => b ? (b.cards.find(fn) || null) : null;
+    series.push({
+      day: k, label: fmtDay(k),
+      val: +val.toFixed(2), valEx: +valEx.toFixed(2),
+      pull: +pull.toFixed(2), pullEx: +pullEx.toFixed(2),
+      sealed: +sealed.toFixed(2), bought: +bought.toFixed(2),
+      paid: +vPaid.toFixed(2), packPaid: +vPackPaid.toFixed(2), sealPaid: +vSealPaid.toFixed(2),
+      n, nPull, nSeal, nBought, nPacks, nPrize, nSealDecks, nSealFree,
+      addN: b ? b.addN : 0, addPullN: b ? b.addPullN : 0, addSealN: b ? b.addSealN : 0, addBoughtN: b ? b.addBoughtN : 0,
+      addVal: b ? +b.addVal.toFixed(2) : 0, addValEx: b ? +b.addValEx.toFixed(2) : 0,
+      addPullVal: b ? +b.addPullVal.toFixed(2) : 0, addPullValEx: b ? +b.addPullValEx.toFixed(2) : 0,
+      addSealVal: b ? +b.addSealVal.toFixed(2) : 0,
+      addBoughtVal: b ? +b.addBoughtVal.toFixed(2) : 0, addPaid: b ? +b.addPaid.toFixed(2) : 0,
+      top: pickTop(() => true), topEx: pickTop(x => !x.isTop),
+      topPull: pickTop(x => x.src === 'pull'), topPullEx: pickTop(x => x.src === 'pull' && !x.isTop),
+      topSeal: pickTop(x => x.src === 'sealed'),
+      topBought: pickTop(x => x.src === 'bought'),
+      snap: !!s
+    });
+  }
+  return { series, snapDays, firstSnap, best };
+}
+
+function boughtDeals() {
+  const g = {};
+  const album = c => col.albums.find(a => a.db === c.db && a.id === c.set)?.name || c.set;
+  col.copies.filter(c => copySrc(c) === 'bought' && c.paid != null).forEach(c => {
+    const p = priceOf(c); if (p == null) return;
+    const k = `${c.db}:${c.id}|${c.ver}|${c.order || ''}`;
+    const r = g[k] || (g[k] = { c, album: album(c), order: c.order || null, n: 0, val: 0, paid: 0 });
+    r.n++; r.val += p; r.paid += c.paid;
+  });
+  const list = Object.values(g).map(r => ({ ...r, val: +r.val.toFixed(2), paid: +r.paid.toFixed(2), diff: +(r.val - r.paid).toFixed(2) }));
+  const best = [...list].filter(r => r.diff > 0).sort((a, b) => b.diff - a.diff).slice(0, 3);
+  const worst = [...list].filter(r => r.diff < 0).sort((a, b) => a.diff - b.diff).slice(0, 2);
+  const shown = [...best, ...worst];
+  return shown.length ? shown : list.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff)).slice(0, 4);
+}
+
+function sealedDeals() {
+  const byBox = {};
+  col.copies.filter(c => copySrc(c) === 'sealed').forEach(c => {
+    const name = typeof c.sealed === 'string' ? c.sealed : 'Sealed deck';
+    const r = byBox[name] || (byBox[name] = { name, n: 0, val: 0, top: null, topP: -1 });
+    const p = priceOf(c) || 0;
+    r.n++; r.val += p;
+    if (p > r.topP) { r.topP = p; r.top = c; }
+  });
+  const paidMap = {}, freeMap = {};
+  (col.packs || []).filter(pk => pk.kind === 'sealed').forEach(pk => {
+    const nm = pk.setName || pk.set;
+    paidMap[nm] = (paidMap[nm] || 0) + (pk.paid || 0);
+    if (pk.prize) freeMap[nm] = true;
+  });
+  return Object.values(byBox).map(r => {
+    const hasLog = r.name in paidMap, paid = paidMap[r.name] || 0, val = +r.val.toFixed(2);
+    return { ...r, val, paid: +paid.toFixed(2), free: !!freeMap[r.name], hasLog, diff: +(val - paid).toFixed(2) };
+  }).sort((a, b) => b.val - a.val);
+}
+
+function valueMovers(slice, src) {
+  const hist = valHist || {}, inRange = slice.filter(s => hist[s.day]?.cards).map(s => s.day);
+  if (inRange.length < 2) return { ready: false, count: Object.keys(hist).length, rows: [], net: 0 };
+  const startDay = inRange[0], endDay = inRange[inRange.length - 1];
+  const s0 = hist[startDay].cards, s1 = hist[endDay].cards;
+  const g = {};
+  col.copies.filter(c => src === 'all' || copySrc(c) === src).forEach(c => {
+    const k = cardPriceKey(c), r = g[k] || (g[k] = { c, n: 0 });
+    r.n++;
+  });
+  const album = c => col.albums.find(a => a.db === c.db && a.id === c.set)?.name || c.set;
+  const movers = [];
+  let net = 0;
+  Object.entries(g).forEach(([k, { c, n }]) => {
+    if (s0[k] == null || s1[k] == null) return;
+    const diffEach = +(s1[k] - s0[k]).toFixed(2);
+    if (Math.abs(diffEach) < 0.01) return;
+    const diff = +(diffEach * n).toFixed(2);
+    net += diff;
+    movers.push({ c, n, album: album(c), was: s0[k], now: s1[k], diffEach, diff });
+  });
+  movers.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+  return { ready: true, startDay, endDay, count: inRange.length, rows: movers.slice(0, 4), net: +net.toFixed(2) };
+}
+
+function valPick(pt, src, exTop) {
+  if (src === 'bought') return { val: pt.bought, add: pt.addBoughtVal, n: pt.nBought, addN: pt.addBoughtN, top: pt.topBought };
+  if (src === 'sealed') return { val: pt.sealed, add: pt.addSealVal, n: pt.nSeal, addN: pt.addSealN, top: pt.topSeal };
+  if (src === 'pull') return { val: exTop ? pt.pullEx : pt.pull, add: exTop ? pt.addPullValEx : pt.addPullVal, n: pt.nPull, addN: pt.addPullN, top: (exTop ? pt.topPullEx : pt.topPull) || pt.topPull };
+  return { val: exTop ? pt.valEx : pt.val, add: exTop ? pt.addValEx : pt.addVal, n: pt.n, addN: pt.addN, top: (exTop ? pt.topEx : pt.top) || pt.top };
+}
+
+function valueTipHtml(pt, src, exTop) {
+  const { val, add, n, addN, top } = valPick(pt, src, exTop);
+  const accent = src === 'bought' ? '#a78bfa' : src === 'sealed' ? '#38d9a9' : '#ffcb05';
+  let sub = '';
+  if (src === 'bought') {
+    const diff = +(pt.bought - pt.paid).toFixed(2);
+    sub = `Paid so far: <b>${eur(pt.paid)}</b> (<span style="color:${diff >= 0 ? '#5ce684' : '#ff6b7a'}">${diff >= 0 ? '+' : '−'}${eur(Math.abs(diff))}</span>)`;
+    if (top) sub += `<br><span class="stag buy">🛒 Single</span> <b>${esc(top.c.name)}</b>${top.paid != null ? ` (paid ${eur(top.paid)})` : ''}`;
+  } else if (src === 'sealed') {
+    const diff = +(pt.sealed - pt.sealPaid).toFixed(2);
+    sub = `Paid so far: <b>${eur(pt.sealPaid)}</b> (<span style="color:${diff >= 0 ? '#5ce684' : '#ff6b7a'}">${diff >= 0 ? '+' : '−'}${eur(Math.abs(diff))}</span>)`;
+    if (top) sub += `<br><span class="stag seal">🎴 Sealed</span> <b>${esc(top.c.name)}</b> (${eur(top.p)})`;
+  } else if (top) {
+    sub = top.src === 'bought'
+      ? `<span class="stag buy">🛒 Single</span> <b>${esc(top.c.name)}</b> (${eur(top.p)}${top.paid != null ? ` · paid ${eur(top.paid)}` : ''})`
+      : top.src === 'sealed'
+      ? `<span class="stag seal">🎴 Sealed</span> <b>${esc(top.c.name)}</b> (${eur(top.p)}${typeof top.sealed === 'string' ? ` · ${esc(top.sealed)}` : ''})`
+      : `<span class="stag pull">✨ Pull</span> <b>${esc(top.c.name)}</b> (${eur(top.p)})`;
+  } else {
+    sub = pt.snap ? 'Daily price snapshot' : 'No cards added this day';
+  }
+  return `${top ? pic(top.c, top.c.lang) : ''}<div>
+    <div class="vd">${esc(pt.label)} · ${n} card${n === 1 ? '' : 's'}${addN ? ` (+${addN})` : ''}</div>
+    <div class="vv" style="color:${accent}">${eur(val)}${add > 0 ? ` <small>+${eur(add)}</small>` : ''}</div>
+    <div class="vs">${sub}</div>
+  </div>`;
+}
+
+function valueBody(loading) {
+  if (!col.copies.length) return `<div class="empty">No cards yet. Add some from the Albums side.</div>`;
+  if (loading) return `<div class="empty"><i class="spin"></i>Loading card prices for the value graph…</div>`;
+  saveValSnap();
+  const src = localStorage.vsrc || 'all';
+  const mode = localStorage.vmode || 'both';
+  const exTop = (src === 'all' || src === 'pull') && localStorage.vex === '1';
+  const range = localStorage.vrange || 'all';
+  const isAll = src === 'all', isPull = src === 'pull', isSeal = src === 'sealed', isBought = src === 'bought';
+  const { series, snapDays, firstSnap, best } = valueSeries();
+  const days = range === '7' ? 8 : range === '30' ? 31 : range === '90' ? 91 : series.length;
+  const slice = series.slice(-days);
+
+  const valOf = s => valPick(s, src, exTop).val;
+  const pullOf = s => exTop ? s.pullEx : s.pull;
+  const pullSealOf = s => +(pullOf(s) + s.sealed).toFixed(2);
+  const addOf = s => valPick(s, src, exTop).add;
+  const nOf = s => valPick(s, src, exTop).n;
+  const addNOf = s => valPick(s, src, exTop).addN;
+  const topOf = s => valPick(s, src, exTop).top;
+
+  const hasPackSpend = (col.packs || []).some(pk => pk.kind !== 'sealed' && pk.paid > 0);
+  const hasSealSpend = (col.packs || []).some(pk => pk.kind === 'sealed' && pk.paid > 0);
+  const showVal = isBought || isSeal || mode === 'val' || mode === 'both';
+  const showCards = !isBought && !isSeal && (mode === 'cards' || mode === 'both');
+
+  const width = 1180, height = 240, padL = 56, padR = showCards ? 52 : 24, padT = 22, padB = 30;
+  const w = width - padL - padR, h = height - padT - padB;
+  const maxVal = Math.max(5, ...slice.map(s => isBought ? Math.max(s.bought, s.paid) : isSeal ? Math.max(s.sealed, s.sealPaid) : (isPull && hasPackSpend) ? Math.max(valOf(s), s.packPaid) : valOf(s)));
+  const vStep = maxVal > 400 ? 100 : maxVal > 180 ? 50 : maxVal > 60 ? 25 : maxVal > 20 ? 5 : 2;
+  const yMax = Math.ceil((maxVal * 1.15) / vStep) * vStep;
+  const maxN = Math.max(10, ...slice.map(nOf));
+  const nStep = maxN > 300 ? 100 : 50;
+  const nMax = Math.ceil((maxN * 1.12) / nStep) * nStep;
+
+  const xOf = i => padL + (slice.length <= 1 ? w / 2 : (i / (slice.length - 1)) * w);
+  const yV = v => padT + h - (v / yMax) * h;
+  const yN = n => padT + h - (n / nMax) * h;
+
+  let pinIdx = slice.length - 1, bestAdd = 0;
+  slice.forEach((s, i) => { if (addOf(s) > bestAdd) { bestAdd = addOf(s); pinIdx = i; } });
+
+  const pathLine = fn => slice.map((s, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yV(fn(s)).toFixed(1)}`).join(' ');
+  const pathArea = (topFn, botFn) => {
+    const top = slice.map((s, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yV(topFn(s)).toFixed(1)}`).join(' ');
+    const bot = [...slice].reverse().map((s, ri) => `L${xOf(slice.length - 1 - ri).toFixed(1)},${yV(botFn ? botFn(s) : 0).toFixed(1)}`).join(' ');
+    return `${top} ${bot} Z`;
+  };
+  const nLine = slice.map((s, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yN(nOf(s)).toFixed(1)}`).join(' ');
+  const nArea = `${nLine} L${xOf(slice.length - 1).toFixed(1)},${(padT + h).toFixed(1)} L${xOf(0).toFixed(1)},${(padT + h).toFixed(1)} Z`;
+
+  const grid = [];
+  if (showVal) {
+    for (let v = 0; v <= yMax; v += vStep) {
+      const y = yV(v).toFixed(1);
+      grid.push(`<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#ffffff14" stroke-dasharray="${v === 0 ? '' : '3 4'}"/>
+        <text x="${padL - 10}" y="${(+y + 4).toFixed(1)}" text-anchor="end" fill="#a9a294" font-size="11.5" font-weight="600">€${v}</text>`);
+    }
+  } else {
+    for (let n = 0; n <= nMax; n += nStep) {
+      const y = yN(n).toFixed(1);
+      grid.push(`<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#ffffff14" stroke-dasharray="${n === 0 ? '' : '3 4'}"/>
+        <text x="${padL - 10}" y="${(+y + 4).toFixed(1)}" text-anchor="end" fill="#67d4ffbb" font-size="11.5" font-weight="600">${n}</text>`);
+    }
+  }
+  const rightAxis = showVal && showCards ? [0, Math.round(nMax / 2), nMax].map(n =>
+    `<text x="${width - padR + 10}" y="${(yN(n) + 4).toFixed(1)}" text-anchor="start" fill="#67d4ffbb" font-size="11.5" font-weight="600">${n}</text>`
+  ).join('') : '';
+
+  const xStep = Math.max(1, Math.round((slice.length - 1) / 6));
+  const xIdxs = new Set();
+  for (let i = 0; i < slice.length; i += xStep) xIdxs.add(i);
+  xIdxs.add(slice.length - 1);
+  const xLabels = [...xIdxs].filter((idx, k, arr) => k === arr.length - 1 || arr[arr.length - 1] - idx >= Math.max(2, Math.floor(xStep * 0.55))).map(i =>
+    `<text x="${xOf(i).toFixed(1)}" y="${height - 8}" text-anchor="middle" fill="#a9a294" font-size="11.5" font-weight="600">${esc(slice[i].label)}</text>`
+  ).join('');
+
+  let paths = '';
+  const hasBought = slice.some(s => s.bought > 0), hasSeal = slice.some(s => s.sealed > 0);
+  if (!showVal) {
+    paths = `<path d="${nArea}" fill="url(#valGradC)"/><path d="${nLine}" fill="none" stroke="#67d4ff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+  } else if (isBought) {
+    paths = `<path d="${pathArea(s => s.bought, null)}" fill="url(#valGradV)"/>
+      <path d="${pathLine(s => s.paid)}" fill="none" stroke="#f3ece2bb" stroke-width="2.2" stroke-dasharray="6 4" stroke-linejoin="round"/>
+      <path d="${pathLine(s => s.bought)}" fill="none" stroke="#a78bfa" stroke-width="3" stroke-linejoin="round"/>`;
+  } else if (isSeal) {
+    paths = `<path d="${pathArea(s => s.sealed, null)}" fill="url(#valGradT)"/>
+      ${hasSealSpend ? `<path d="${pathLine(s => s.sealPaid)}" fill="none" stroke="#f3ece2bb" stroke-width="2.2" stroke-dasharray="6 4" stroke-linejoin="round"/>` : ''}
+      <path d="${pathLine(s => s.sealed)}" fill="none" stroke="#38d9a9" stroke-width="3" stroke-linejoin="round"/>`;
+  } else if (isPull) {
+    paths = `<path d="${pathArea(valOf, null)}" fill="url(#valGradG)"/>
+      ${hasPackSpend ? `<path d="${pathLine(s => s.packPaid)}" fill="none" stroke="#f3ece2bb" stroke-width="2.2" stroke-dasharray="6 4" stroke-linejoin="round"/>` : ''}
+      ${showCards ? `<path d="${nLine}" fill="none" stroke="#67d4ff" stroke-width="2" stroke-dasharray="6 4" opacity="0.85" stroke-linejoin="round"/>` : ''}
+      <path d="${pathLine(valOf)}" fill="none" stroke="#ffcb05" stroke-width="3" stroke-linejoin="round"/>`;
+  } else {
+    paths = `<path d="${pathArea(pullOf, null)}" fill="url(#valGradG)"/>
+      ${hasSeal ? `<path d="${pathArea(pullSealOf, pullOf)}" fill="url(#valGradT)"/>` : ''}
+      ${hasBought ? `<path d="${pathArea(valOf, pullSealOf)}" fill="url(#valGradV)"/>` : ''}
+      ${showCards ? `<path d="${nLine}" fill="none" stroke="#67d4ff" stroke-width="2" stroke-dasharray="6 4" opacity="0.82" stroke-linejoin="round"/>` : ''}
+      <path d="${pathLine(pullOf)}" fill="none" stroke="#ffcb05" stroke-width="2.1" opacity="0.85" stroke-linejoin="round"/>
+      ${hasSeal ? `<path d="${pathLine(pullSealOf)}" fill="none" stroke="#38d9a9" stroke-width="2.1" opacity="0.85" stroke-linejoin="round"/>` : ''}
+      <path d="${pathLine(valOf)}" fill="none" stroke="${hasBought ? '#c4b5fd' : hasSeal ? '#38d9a9' : '#ffcb05'}" stroke-width="2.6" stroke-linejoin="round"/>`;
+  }
+
+  const colDot = !showVal ? '#67d4ff' : isBought ? '#a78bfa' : isSeal ? '#38d9a9' : '#ffcb05';
+  const top3Days = new Set([...slice].filter(s => addOf(s) > 0).sort((a, b) => addOf(b) - addOf(a)).slice(0, 3).map(s => s.day));
+  const dots = slice.map((s, i) => {
+    if (!top3Days.has(s.day) && i !== slice.length - 1) return '';
+    return `<circle cx="${xOf(i).toFixed(1)}" cy="${(showVal ? yV(valOf(s)) : yN(nOf(s))).toFixed(1)}" r="4.2" fill="${colDot}" stroke="#181512" stroke-width="2.2"/>`;
+  }).join('');
+
+  const pin = slice[pinIdx], px = xOf(pinIdx), py = showVal ? yV(valOf(pin)) : yN(nOf(pin));
+  const tipPct = (px / width) * 100;
+  const tipStyle = tipPct > 55 ? `right:${(100 - tipPct + 3).toFixed(1)}%` : `left:${Math.max(6, tipPct + 3).toFixed(1)}%`;
+
+  const svg = `<svg viewBox="0 0 ${width} ${height}" id="valSvg">
+    <defs>
+      <linearGradient id="valGradG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffcb05" stop-opacity="0.34"/><stop offset="85%" stop-color="#ffcb05" stop-opacity="0.03"/><stop offset="100%" stop-color="#ffcb05" stop-opacity="0"/></linearGradient>
+      <linearGradient id="valGradT" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38d9a9" stop-opacity="0.42"/><stop offset="100%" stop-color="#38d9a9" stop-opacity="0.07"/></linearGradient>
+      <linearGradient id="valGradV" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#a78bfa" stop-opacity="0.45"/><stop offset="100%" stop-color="#a78bfa" stop-opacity="0.08"/></linearGradient>
+      <linearGradient id="valGradC" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#67d4ff" stop-opacity="0.28"/><stop offset="100%" stop-color="#67d4ff" stop-opacity="0"/></linearGradient>
+    </defs>
+    ${grid.join('')}${rightAxis}${xLabels}
+    <line id="valCross" x1="${px.toFixed(1)}" y1="${padT}" x2="${px.toFixed(1)}" y2="${padT + h}" stroke="${colDot}88" stroke-width="1.5" stroke-dasharray="4 4"/>
+    ${paths}${dots}
+    <circle id="valHalo" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="12" fill="${colDot}33"/>
+    <circle id="valActive" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="6" fill="${colDot}" stroke="#181512" stroke-width="2.2"/>
+  </svg>`;
+
+  valCtx = { slice, src, exTop, showVal, width, padL, w, xOf, yV, yN, pinIdx };
+
+  const first = slice[0], last = slice[slice.length - 1];
+  const chg = +(valOf(last) - valOf(first)).toFixed(2), chgN = nOf(last) - nOf(first);
+  const boughtDiff = +(last.bought - last.paid).toFixed(2);
+  const sealDiff = +(last.sealed - last.sealPaid).toFixed(2);
+  const packBoughtN = last.nPacks - last.nPrize;
+  const shownCards = [];
+
+  let kpis = '';
+  if (isBought) {
+    kpis = `<div class="vkpi vio"><span>Singles worth</span><b>${eur(last.bought)}</b><div class="sub">current Cardmarket trend</div></div>
+      <div class="vkpi"><span>Total paid (Cardmarket)</span><b>${eur(last.paid)}</b><div class="sub">excluding postage</div></div>
+      <div class="vkpi ${boughtDiff >= 0 ? 'up' : 'dn'}"><span>Net vs paid</span><b>${boughtDiff >= 0 ? '+' : '−'}${eur(Math.abs(boughtDiff))}</b><div class="sub">${last.paid ? `${((boughtDiff / last.paid) * 100).toFixed(1)}% vs purchase price` : 'no paid prices yet'}</div></div>
+      <div class="vkpi"><span>Bought singles given</span><b>${last.nBought}</b><div class="sub">${last.nBought && last.paid ? `avg ${eur(last.paid / last.nBought)} paid each` : 'from orders &amp; singles'}</div></div>`;
+  } else if (isSeal) {
+    kpis = `<div class="vkpi teal"><span>Sealed decks worth</span><b>${eur(last.sealed)}</b><div class="sub">current Cardmarket trend</div></div>
+      <div class="vkpi"><span>Total paid (sealed)</span><b>${eur(last.sealPaid)}</b><div class="sub">${last.nSealDecks ? `${last.nSealDecks} deck${last.nSealDecks === 1 ? '' : 's'}${last.nSealFree ? ` · ${last.nSealFree} free` : ''}` : 'log deck cost in 📦 Packs &amp; decks'}</div></div>
+      <div class="vkpi ${sealDiff >= 0 ? 'up' : 'dn'}"><span>Net vs paid</span><b>${sealDiff >= 0 ? '+' : '−'}${eur(Math.abs(sealDiff))}</b><div class="sub">${last.sealPaid ? `${((sealDiff / last.sealPaid) * 100).toFixed(1)}% vs purchase price` : 'all free or unpriced'}</div></div>
+      <div class="vkpi"><span>Sealed deck cards</span><b>${last.nSeal}</b><div class="sub">precon &amp; battle decks</div></div>`;
+  } else if (isPull) {
+    const pDiff = +(valOf(last) - last.packPaid).toFixed(2);
+    kpis = `<div class="vkpi g"><span>${exTop && best && best.src === 'pull' ? `Pulls (excl. ${esc(best.c.name)})` : 'Pulls value'}</span><b>${eur(valOf(last))}</b><div class="sub">${Math.round((pullOf(last) / Math.max(0.01, last.val)) * 100)}% of collection value</div></div>
+      <div class="vkpi ${last.nPacks ? (pDiff >= 0 ? 'up' : 'dn') : ''}"><span>Packs opened</span><b>${last.nPacks || '–'}</b><div class="sub">${last.nPacks ? `${packBoughtN} bought (${eur(last.packPaid)})${last.nPrize ? ` · 🏆 ${last.nPrize} won` : ''}` : 'click 📦 Packs &amp; decks to log'}</div></div>
+      <div class="vkpi"><span>Pulled cards</span><b>${last.nPull} ${chgN ? `<small>+${chgN}</small>` : ''}</b><div class="sub">booster packs &amp; promos</div></div>
+      <div class="vkpi"><span>${last.nPacks ? 'Average per pack' : 'Average per pull'}</span><b>${eur(valOf(last) / Math.max(1, last.nPacks || last.nPull))}</b><div class="sub">${last.nPacks && last.packPaid ? `net ${pDiff >= 0 ? '+' : '−'}${eur(Math.abs(pDiff))} vs spend` : 'Cardmarket trend'}</div></div>`;
+  } else {
+    const totalSpent = +(last.paid + last.sealPaid + last.packPaid).toFixed(2);
+    const bsVal = +(last.bought + last.sealed).toFixed(2), bsPaid = +(last.paid + last.sealPaid).toFixed(2), bsDiff = +(bsVal - bsPaid).toFixed(2);
+    kpis = `<div class="vkpi g"><span>${exTop && best ? `Value (excl. ${esc(best.c.name)})` : 'Current value'}</span><b>${eur(valOf(last))}</b><div class="sub"><em>✨ ${eur(pullOf(last))}</em> · <b class="sl">🎴 ${eur(last.sealed)}</b> · <i>🛒 ${eur(last.bought)}</i></div></div>
+      <div class="vkpi ${bsDiff >= 0 ? 'up' : 'dn'}"><span>Sealed + singles vs paid</span><b>${bsDiff >= 0 ? '+' : '−'}${eur(Math.abs(bsDiff))}</b><div class="sub">worth ${eur(bsVal)} · paid ${eur(bsPaid)}</div></div>
+      <div class="vkpi"><span>Cards tracked</span><b>${last.n}</b><div class="sub"><em>${last.nPull} pulls</em> · <b class="sl">${last.nSeal} sealed</b> · <i>${last.nBought} singles</i></div></div>
+      <div class="vkpi ${chg >= 0 ? 'up' : 'dn'}"><span>${last.nPacks ? 'Total spent (all)' : `Change since ${esc(first.label)}`}</span><b>${last.nPacks ? eur(totalSpent) : `${chg >= 0 ? '+' : '−'}${eur(Math.abs(chg))}`}</b><div class="sub">${last.nPacks ? `packs ${eur(last.packPaid)} · sealed ${eur(last.sealPaid)} · singles ${eur(last.paid)}` : `${chgN >= 0 ? '+' : ''}${chgN} cards in range`}</div></div>`;
+  }
+
+  // Left card: Biggest jump days in range
+  const bigDays = [...slice].filter(s => addOf(s) > 0).sort((a, b) => addOf(b) - addOf(a)).slice(0, 5);
+  const bigRows = bigDays.length ? bigDays.map(d => {
+    const top = topOf(d);
+    if (top) shownCards.push(`${top.c.db}:${top.c.id}`);
+    const tag = !top ? '' : top.src === 'bought' ? '<span class="stag buy">🛒 Single</span>' : top.src === 'sealed' ? '<span class="stag seal">🎴 Sealed</span>' : '<span class="stag pull">✨ Pull</span>';
+    const subDetail = top?.src === 'bought' && top.order ? `order …${esc(top.order)}${top.paid != null ? ` · paid ${eur(top.paid)}` : ''}`
+      : top?.src === 'sealed' && typeof top.sealed === 'string' ? esc(top.sealed)
+      : `total ${eur(valOf(d))}`;
+    return `<div class="mrow" ${top ? cardRow(top.c) : ''}>
+      ${top ? pic(top.c, top.c.lang) : ''}
+      <div class="mi"><b>${esc(d.label)}${top ? ` · ${esc(top.c.name)}` : ''} ${tag}</b><small>+${addNOf(d)} card${addNOf(d) === 1 ? '' : 's'} · ${subDetail}</small></div>
+      <div class="mv"><b>+${eur(addOf(d))}</b><small>${top ? `top ${eur(top.p)}` : ''}</small></div>
+    </div>`;
+  }).join('') : `<div class="vnote">No cards added in this range.</div>`;
+
+  // Right card: Best & worst buys (Singles) | Sealed decks: worth vs paid (Sealed) | Packs opened (Pulls) | Market price movers (All)
+  let rightTitle = 'Market price movers', rightSub = 'from daily snapshots', rightBody = '';
+  if (isBought) {
+    rightTitle = 'Best &amp; worst buys'; rightSub = 'worth now vs paid';
+    const deals = boughtDeals();
+    rightBody = deals.length
+      ? `<div class="vnote">Comparing current Cardmarket trend against what you paid on each order (excluding postage).</div>` +
+        deals.map(r => {
+          shownCards.push(`${r.c.db}:${r.c.id}`);
+          const up = r.diff >= 0;
+          return `<div class="mrow" ${cardRow(r.c)}>${pic(r.c, r.c.lang)}
+            <div class="mi"><b>${esc(r.c.name)}${r.n > 1 ? ` ×${r.n}` : ''}</b><small>${r.order ? `Order …${esc(r.order)} · ` : ''}paid ${eur(r.paid)} → worth ${eur(r.val)}</small></div>
+            <div class="mv"><b style="color:${up ? '#5ce684' : '#ff6b7a'}">${up ? '+' : '−'}${eur(Math.abs(r.diff))}</b><small>vs paid</small></div>
+          </div>`;
+        }).join('')
+      : `<div class="vnote">No bought singles with a recorded price paid yet.</div>`;
+  } else if (isSeal) {
+    rightTitle = 'Sealed decks: worth vs paid'; rightSub = 'card values vs box cost';
+    const decks = sealedDeals();
+    rightBody = decks.length
+      ? `<div class="vnote">Each sealed deck's total Cardmarket card value compared to what you paid for the box.</div>` +
+        decks.map(r => {
+          if (r.top) shownCards.push(`${r.top.db}:${r.top.id}`);
+          const up = r.diff >= 0;
+          return `<div class="mrow" ${r.top ? cardRow(r.top) : ''}>${r.top ? pic(r.top, r.top.lang) : '<div class="pkic">🎴</div>'}
+            <div class="mi"><b>${esc(r.name)}</b><small>${r.n} cards · ${r.free ? 'Free from shop' : `paid ${eur(r.paid)}`} → worth ${eur(r.val)}</small></div>
+            <div class="mv"><b style="color:${up ? '#5ce684' : '#ff6b7a'}">${up ? '+' : '−'}${eur(Math.abs(r.diff))}</b><small>${r.top ? `top ${eur(r.topP)}` : ''}</small></div>
+          </div>`;
+        }).join('')
+      : `<div class="vnote">No sealed deck cards tagged yet.</div>`;
+  } else if (isPull && (col.packs || []).some(pk => pk.kind !== 'sealed')) {
+    rightTitle = 'Packs opened'; rightSub = `${packBoughtN} bought${last.nPrize ? ` · 🏆 ${last.nPrize} won` : ''}`;
+    const bySet = {};
+    (col.packs || []).filter(pk => pk.kind !== 'sealed').forEach(pk => {
+      const k = pk.setName || pk.set || 'Other';
+      const r = bySet[k] || (bySet[k] = { name: k, n: 0, prize: 0, paid: 0 });
+      r.n += pk.n || 1; if (pk.prize) r.prize += pk.n || 1; r.paid += pk.paid || 0;
+    });
+    const list = Object.values(bySet).sort((a, b) => b.n - a.n);
+    rightBody = `<div class="vnote"><b>${packBoughtN} bought</b> (${eur(last.packPaid)}) · <b>🏆 ${last.nPrize} won</b> in tournaments — logged via 📦 Add by number or 📦 Packs &amp; decks.</div>` +
+      list.map(r => `<div class="mrow"><div class="pkic">${r.prize === r.n ? '🏆' : '📦'}</div>
+        <div class="mi"><b>${esc(r.name)}</b><small>${r.n - r.prize ? `${r.n - r.prize} bought` : ''}${r.n - r.prize && r.prize ? ' · ' : ''}${r.prize ? `🏆 ${r.prize} won` : ''}</small></div>
+        <div class="mv"><b style="color:#ffcb05">${r.n} pack${r.n === 1 ? '' : 's'}</b><small>${r.paid ? eur(r.paid) : 'Won'}</small></div>
+      </div>`).join('');
+  } else {
+    const mv = valueMovers(slice, src);
+    if (!mv.ready) {
+      rightBody = `<div class="vnote"><b>Daily price snapshots started${firstSnap ? ` on ${fmtDay(firstSnap)}` : ' today'}:</b> each day Prices refreshes, a snapshot of your cards' Cardmarket prices is saved so you can see which cards rose or dropped — separate from newly added cards.</div>
+        <div class="vempty">${mv.count === 1 ? '1 daily snapshot saved so far — come back tomorrow to see your first price moves.' : 'Open Prices on another day in this range to compare market moves.'} Switch to <b>🎴 Sealed</b> or <b>🛒 Singles</b> above to compare worth vs paid now.</div>`;
+    } else if (!mv.rows.length) {
+      rightBody = `<div class="vnote">Comparing <b>${fmtDay(mv.startDay)} → ${fmtDay(mv.endDay)}</b> (${mv.count} snapshots): Cardmarket prices stayed flat in this range.</div>`;
+    } else {
+      rightBody = `<div class="vnote">Market move <b>${fmtDay(mv.startDay)} → ${fmtDay(mv.endDay)}</b> (owned on both days): <b style="color:${mv.net >= 0 ? '#5ce684' : '#ff6b7a'}">${mv.net >= 0 ? '+' : '−'}${eur(Math.abs(mv.net))}</b></div>` +
+        mv.rows.map(r => {
+          shownCards.push(`${r.c.db}:${r.c.id}`);
+          const up = r.diff >= 0;
+          return `<div class="mrow" ${cardRow(r.c)}>${pic(r.c, r.c.lang)}
+            <div class="mi"><b>${esc(r.c.name)}${r.n > 1 ? ` ×${r.n}` : ''}</b><small>${esc(r.album)} · ${eur(r.was)} → ${eur(r.now)}</small></div>
+            <div class="mv"><b style="color:${up ? '#5ce684' : '#ff6b7a'}">${up ? '+' : '−'}${eur(Math.abs(r.diff))}</b><small>${fmtDay(mv.startDay)}–${fmtDay(mv.endDay)}</small></div>
+          </div>`;
+        }).join('');
+    }
+  }
+  seq = [...new Set(shownCards)].map(k => ({ k }));
+
+  const footNote = snapDays.length >= 2
+    ? `Daily price snapshots since ${fmtDay(firstSnap)} · earlier dates backfilled from card add dates.`
+    : `Past dates backfilled from card add dates at today's prices · daily price snapshots started ${firstSnap ? fmtDay(firstSnap) : 'today'}.`;
+  let leg = '';
+  if (!showVal) leg = '<span><i style="background:#67d4ff"></i>Cards</span>';
+  else if (isBought) leg = '<span><i style="background:#a78bfa"></i>Current value (€)</span><span><i class="dash-paid"></i>Total paid (€)</span>';
+  else if (isSeal) leg = `<span><i style="background:#38d9a9"></i>Sealed decks (€)</span>${hasSealSpend ? '<span><i class="dash-paid"></i>Total paid (€)</span>' : ''}`;
+  else if (isPull) leg = `<span><i style="background:#ffcb05"></i>Pulls (€)</span>${hasPackSpend ? '<span><i class="dash-paid"></i>Spent on packs (€)</span>' : ''}${showCards ? '<span><i class="dash"></i>Cards (right axis)</span>' : ''}`;
+  else leg = `<span><i style="background:#ffcb05"></i>Pulls (€)</span>${hasSeal ? '<span><i style="background:#38d9a9"></i>Sealed (€)</span>' : ''}${hasBought ? '<span><i style="background:#a78bfa"></i>Singles (€)</span>' : ''}${showCards ? '<span><i class="dash"></i>Cards (right axis)</span>' : ''}`;
+
+  const chartTitle = isBought ? 'Bought singles: value vs paid' : isSeal ? 'Sealed decks: value vs paid' : isPull ? 'Pulled cards over time' : 'Collection value: Pulls + Sealed + Singles';
+  const totalLogged = last.nPacks + last.nSealDecks;
+
+  return `<div class="vchart">
+      <div class="vkpis">${kpis}</div>
+      <div class="vhead">
+        <h3>${chartTitle}</h3>
+        <div class="vctrls">
+          <div class="vseg src"><button class="${isAll ? 'on' : ''}" data-vsrc="all">All</button><button class="${isPull ? 'on' : ''}" data-vsrc="pull">✨ Pulls</button><button class="${isSeal ? 'on' : ''}" data-vsrc="sealed">🎴 Sealed</button><button class="${isBought ? 'on' : ''}" data-vsrc="bought">🛒 Singles</button></div>
+          ${isBought || isSeal ? '' : `<div class="vseg"><button class="${mode === 'val' ? 'on' : ''}" data-vmode="val">Value €</button><button class="${mode === 'cards' ? 'on' : ''}" data-vmode="cards">Cards</button><button class="${mode === 'both' ? 'on' : ''}" data-vmode="both">Both</button></div>`}
+          ${(isAll || isPull) && best ? `<div class="vseg"><button class="${exTop ? '' : 'on'}" data-vex="0">All cards</button><button class="${exTop ? 'on' : ''}" data-vex="1">Excl. #1</button></div>` : ''}
+          <div class="vseg gold"><button class="${range === '7' ? 'on' : ''}" data-vrange="7">7D</button><button class="${range === '30' ? 'on' : ''}" data-vrange="30">30D</button><button class="${range === '90' ? 'on' : ''}" data-vrange="90">90D</button><button class="${range === 'all' ? 'on' : ''}" data-vrange="all">All</button></div>
+          <button class="vbtn" data-pklog="1">📦 Packs &amp; decks${totalLogged ? ` (${totalLogged})` : ''}</button>
+        </div>
+      </div>
+      <div class="vwrap">${svg}<div class="vtip" id="valTip" style="${tipStyle}">${valueTipHtml(pin, src, exTop)}</div></div>
+      <div class="vfoot"><span>${footNote}</span><span class="vleg">${leg}</span></div>
+    </div>
+    <div class="vgrid2">
+      <div class="vcard"><h4>Biggest jump days <span>by value added</span></h4>${bigRows}</div>
+      <div class="vcard"><h4>${rightTitle} <span>${rightSub}</span></h4>${rightBody}</div>
+    </div>`;
+}
+
+function wireValueChart() {
+  const svg = $('#valSvg'), tip = $('#valTip'), cross = $('#valCross'), halo = $('#valHalo'), dot = $('#valActive');
+  if (!svg || !valCtx) return;
+  const { slice, src, exTop, showVal, width, padL, w, xOf, yV, yN, pinIdx } = valCtx;
+  let curIdx = pinIdx;
+  const showIdx = idx => {
+    if (idx === curIdx) return;
+    curIdx = idx;
+    const pt = slice[idx], pick = valPick(pt, src, exTop);
+    const px = xOf(idx), py = showVal ? yV(pick.val) : yN(pick.n);
+    cross.setAttribute('x1', px.toFixed(1)); cross.setAttribute('x2', px.toFixed(1));
+    halo.setAttribute('cx', px.toFixed(1)); halo.setAttribute('cy', py.toFixed(1));
+    dot.setAttribute('cx', px.toFixed(1)); dot.setAttribute('cy', py.toFixed(1));
+    const pct = (px / width) * 100;
+    tip.style.left = pct > 55 ? '' : `${Math.max(6, pct + 3).toFixed(1)}%`;
+    tip.style.right = pct > 55 ? `${(100 - pct + 3).toFixed(1)}%` : '';
+    tip.innerHTML = valueTipHtml(pt, src, exTop);
+  };
+  svg.addEventListener('mousemove', ev => {
+    const r = svg.getBoundingClientRect();
+    const x = ((ev.clientX - r.left) / r.width) * width;
+    const frac = Math.max(0, Math.min(1, (x - padL) / w));
+    showIdx(Math.round(frac * Math.max(0, slice.length - 1)));
+  });
+  svg.addEventListener('mouseleave', () => showIdx(pinIdx));
+  svg.addEventListener('click', () => {
+    const top = valPick(slice[curIdx], src, exTop).top;
+    if (top) { seen[`${top.c.db}:${top.c.id}`] = { db: top.c.db, id: top.c.id, n: top.c.n, name: top.c.name, img: top.c.img }; openCard(top.c.db, top.c.id); }
+  });
+}
+
+// Packs & sealed decks log modal (Prices → Value → "📦 Packs & decks"): record booster packs, tournament prize packs, or sealed decks.
+let pklogMode = 'pack';   // 'pack' | 'prize' | 'sealed'
+function openPackLog() {
+  const packs = [...(col.packs || [])].sort((a, b) => (b.at || 0) - (a.at || 0));
+  const albums = shelfAlbums();
+  const hasDR = albums.some(a => /delta reign/i.test(a.name));
+  const setOpts = pklogMode === 'sealed'
+    ? [...col.decks.map(d => ({ id: d.id, name: d.name })), { id: 'sealed', name: 'Other sealed deck' }]
+    : [...(hasDR ? [] : [{ id: 'me06', name: 'Delta Reign' }]), ...albums.map(a => ({ id: a.id, name: a.name })), { id: 'prize', name: 'Prize Pack' }];
+  if (pklogMode !== 'sealed') setOpts.sort((a, b) => (/delta reign/i.test(b.name) ? 1 : 0) - (/delta reign/i.test(a.name) ? 1 : 0));
+  const pOnly = packs.filter(p => p.kind !== 'sealed'), sOnly = packs.filter(p => p.kind === 'sealed');
+  const totP = pOnly.reduce((s, p) => s + (p.n || 1), 0), totPrize = pOnly.filter(p => p.prize).reduce((s, p) => s + (p.n || 1), 0);
+  const totS = sOnly.reduce((s, p) => s + (p.n || 1), 0), totPaid = packs.reduce((s, p) => s + (p.paid || 0), 0);
+  const today = dayKey(Date.now());
+  const isFree = pklogMode === 'prize';
+  modal.innerHTML = `<div class="win form pklog"><button class="close" data-close="1">${ICON.x}</button>
+    <h3>📦 Packs &amp; sealed decks</h3>
+    <div class="meta">${packs.length ? `${totP - totPrize} bought pack${totP - totPrize === 1 ? '' : 's'} · 🏆 ${totPrize} won · ${totS} sealed deck${totS === 1 ? '' : 's'} · ${eur(totPaid)} spent` : 'Log bought packs, tournament won packs &amp; sealed decks.'}</div>
+    <div class="pkform">
+      <div class="pkrow"><label>Type<div class="vseg"><button class="${pklogMode === 'pack' ? 'on' : ''}" data-pklogp="pack">🛒 Bought pack</button><button class="${pklogMode === 'prize' ? 'on' : ''}" data-pklogp="prize">🏆 Won pack</button><button class="${pklogMode === 'sealed' ? 'on' : ''}" data-pklogp="sealed">🎴 Sealed deck</button></div></label></div>
+      <div class="pkrow"><label>${pklogMode === 'sealed' ? 'Deck / box' : 'Set'}<select id="plSet">${setOpts.map(s => `<option value="${esc(s.id)}|${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select></label>
+        <label>Date<input id="plDate" type="date" value="${today}"></label></div>
+      <div class="pkrow"><label>Count<input id="plN" type="number" min="1" max="100" value="1"></label>
+        ${isFree ? '' : `<label>${pklogMode === 'sealed' ? 'Price (€, 0 = free)' : 'Price each (€)'}<input id="plPrice" type="number" step="0.01" min="0" value="${esc(pklogMode === 'sealed' ? '15.00' : (localStorage.packPrice || '6.00'))}"></label>`}</div>
+      <button class="go" data-pklogadd="1">＋ Add to log</button>
+    </div>
+    <div class="pklist">${packs.length ? packs.map(p => `<div class="mrow"><div class="pkic">${p.kind === 'sealed' ? '🎴' : p.prize ? '🏆' : '📦'}</div>
+      <div class="mi"><b>${esc(p.setName || p.set)}${(p.n || 1) > 1 ? ` ×${p.n}` : ''}</b><small>${fmtDay(dayKey(p.at || Date.now()))}${p.kind === 'sealed' ? ' · Sealed deck' : ''}${p.prize ? (p.kind === 'sealed' ? ' · Free' : ' · 🏆 Won') : ` · ${eur(p.paid)}`}</small></div>
+      <button class="del" data-pklogdel="${esc(p.id)}" title="Delete">${ICON.trash}</button></div>`).join('') : '<div class="vempty">No packs or decks logged yet.</div>'}</div>
+  </div>`;
+  modal.classList.add('on');
+}
+async function addPackLog() {
+  const [set, setName] = ($('#plSet')?.value || 'me06|Delta Reign').split('|');
+  const dateStr = $('#plDate')?.value || dayKey(Date.now());
+  const n = Math.max(1, parseInt($('#plN')?.value || '1', 10) || 1);
+  const each = pklogMode === 'prize' ? 0 : Math.max(0, parseFloat($('#plPrice')?.value || '0') || 0);
+  if (pklogMode === 'pack' && $('#plPrice')?.value) localStorage.packPrice = $('#plPrice').value;
+  const at = new Date(dateStr + 'T12:00:00').getTime();
+  const packs = col.packs = col.packs || [];
+  const entry = { id: 'pk' + Date.now() + Math.random().toString(36).slice(2, 5), at, set, setName, n, paid: +(each * n).toFixed(2), prize: pklogMode === 'prize' || (pklogMode === 'sealed' && each === 0) };
+  if (pklogMode === 'sealed') entry.kind = 'sealed';
+  packs.push(entry);
+  await save();
+  openPackLog();
+  if (view.name === 'parent') drawParent(!view.loaded);
+}
+async function delPackLog(id) {
+  col.packs = (col.packs || []).filter(p => p.id !== id);
+  await save();
+  openPackLog();
+  if (view.name === 'parent') drawParent(!view.loaded);
 }
 
 // Prices → "🏆 Top by year" (2026-12-13, mockups/top-year.html): two switches, both kept in localStorage.
@@ -1528,7 +2281,7 @@ async function giveCards(list) {
   give.busy = true; drawParent(); toast(`Putting ${list.length} cards in his binder…`);
   const done = []; let i = 0, fail = 0;
   await Promise.all(Array.from({ length: 4 }, async () => {
-    while (i < list.length) { const p = list[i++]; try { await addCopy(p.db, p.id, 'en', 'normal', null, true); done.push(p); } catch { fail++; } }
+    while (i < list.length) { const p = list[i++]; try { await addCopy(p.db, p.id, 'en', 'normal', null, true, null, { bought: true, order: p.order, paid: p.paid }); done.push(p); } catch { fail++; } }
   }));
   col.pending = col.pending.filter(p => !done.includes(p)); done.forEach(p => give.pick.delete(p));
   await save(); give.busy = false; delete view.shop;
@@ -1561,7 +2314,7 @@ function render() {
   return r;
 }
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-stick],[data-rm],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkv],[data-pkx],[data-pkgo],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset],[data-yview],[data-ymode],[data-yall]');
+  const t = ev.target.closest('[data-go],[data-album],[data-new],[data-card],[data-find],[data-pg],[data-close],[data-lang],[data-ver],[data-pver],[data-stick],[data-rm],[data-csrc],[data-cflt],[data-pdb],[data-add],[data-ptab],[data-gpick],[data-galt],[data-garr],[data-gall],[data-ggive],[data-gopen],[data-gdots],[data-export],[data-settings],[data-bg],[data-qa],[data-sset],[data-show],[data-sort],[data-type],[data-sshow],[data-psort],[data-dexagain],[data-pack],[data-pkl],[data-pkm],[data-pkv],[data-pkx],[data-pkgo],[data-pklog],[data-pklogp],[data-pklogadd],[data-pklogdel],[data-setlist],[data-dex],[data-shop],[data-step],[data-deck],[data-newdeck],[data-deckedit],[data-decksave],[data-deckdel],[data-deckadd],[data-deckshop],[data-dq],[data-dtake],[data-dwant],[data-mv],[data-wq],[data-dest],[data-en],[data-entype],[data-typepop],[data-fold],[data-pgto],[data-track],[data-menu],[data-ssort],[data-ta],[data-undo],[data-fav],[data-favfind],[data-goalset],[data-yview],[data-ymode],[data-yall],[data-vsrc],[data-vmode],[data-vex],[data-vrange]');
   if (typeOpen && !ev.target.closest('.tmenu')) { typeOpen = false; $('.tpop')?.remove(); }   // a click elsewhere closes the type menu
   if ($('#ta') && !ev.target.closest('#ta, header .search')) closeTa();
   if (menuOpen && !ev.target.closest('.mwrap')) { menuOpen = null; $('.mwrap .menu')?.remove(); $('.mwrap .open')?.classList.remove('open'); }
@@ -1588,6 +2341,7 @@ document.addEventListener('click', ev => {
   else if (d.close) modal.classList.remove('on');
   else if (d.lang) { pick.lang[cur.db] = d.lang; drawCard(); }
   else if (d.ver) { pick.ver = d.ver; drawCard(); }
+  else if (d.pver) { if (cur) { cur.pver = d.pver; drawCard(); } }
   else if (d.stick) stick();
   else if (d.rm) {                                  // the bin: one tap removes it, so the note offers Undo (puts it back in its place)
     const i = +d.rm, [copy] = col.copies.splice(i, 1); save(); delete view.shop; render(); drawCard();
@@ -1599,6 +2353,26 @@ document.addEventListener('click', ev => {
   else if (d.yview) { localStorage.yview = d.yview; drawParent(!view.loaded); }
   else if (d.ymode) { localStorage.ymode = d.ymode; drawParent(!view.loaded); }
   else if (d.yall) { if (!yearOpen.delete(d.yall)) yearOpen.add(d.yall); drawParent(!view.loaded); }
+  else if (d.vmode) { localStorage.vmode = d.vmode; drawParent(!view.loaded); }
+  else if (d.vsrc) { localStorage.vsrc = d.vsrc; drawParent(!view.loaded); }
+  else if (d.vex != null) { localStorage.vex = d.vex; drawParent(!view.loaded); }
+  else if (d.vrange) { localStorage.vrange = d.vrange; drawParent(!view.loaded); }
+  else if (d.cflt) { csrc = d.cflt; drawParent(!view.loaded); }
+  else if ('csrc' in d) {
+    const c = col.copies[+d.csrc];
+    if (c) {
+      const s = copySrc(c);
+      if (s === 'pull') { c.sealed = deckById(c.deck)?.name || 'Sealed deck'; }
+      else if (s === 'sealed') { delete c.sealed; c.bought = true; }
+      else { delete c.bought; delete c.order; delete c.paid; }
+      save(); drawCard(); if (view.name === 'parent') drawParent(!view.loaded);
+    }
+  }
+  else if (d.pkm) { pack.pmode = d.pkm; drawPack(); }
+  else if (d.pklog) openPackLog();
+  else if (d.pklogp) { pklogMode = d.pklogp; openPackLog(); }
+  else if (d.pklogadd) addPackLog();
+  else if (d.pklogdel) delPackLog(d.pklogdel);
   else if (d.gpick) { const p = col.pending[+d.gpick]; if (!give.pick.delete(p)) give.pick.add(p); drawParent(); }
   else if (d.galt) { const [i, id] = d.galt.split('|'), p = col.pending[+i], a = p.alt.find(x => x.id === id); Object.assign(p, { id: a.id, n: a.n, img: a.img }); delete p.sure; save(); drawParent(); }
   else if (d.garr) { const a = col.arrived = col.arrived || []; if (a.includes(d.garr)) a.splice(a.indexOf(d.garr), 1); else a.push(d.garr); save(); drawParent(); }
